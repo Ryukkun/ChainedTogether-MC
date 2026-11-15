@@ -12,6 +12,10 @@ repositories {
 dependencies {
     compileOnly("io.papermc.paper:paper-api:26.3.build.+")
     implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk8")
+    implementation("dev.dejvokep:boosted-yaml:1.3.7")
+
+    testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
 kotlin {
@@ -19,6 +23,14 @@ kotlin {
 }
 
 tasks {
+    test {
+        useJUnitPlatform()
+    }
+
+    shadowJar {
+        relocate("dev.dejvokep.boostedyaml", "fox.ryukkun_.chainedTogetherMC.libs.boostedyaml")
+    }
+
     build {
         dependsOn(shadowJar)
     }

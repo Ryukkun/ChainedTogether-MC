@@ -1,0 +1,74 @@
+# ChainedTogether-MC 設定ファイル
+config-version: 1
+
+# 物理演算の基本設定
+physics:
+  # 鎖の最大長（ブロック単位）。この距離を超えると引っ張り合いが発生します
+  max-distance: 8.0
+  # 引っ張り強度（超過距離に対する引き戻し係数）
+  pull-strength: 0.18
+  # 相対速度の減衰係数（ビヨンビヨン跳ねる振動を抑えます）
+  damping: 0.25
+  # 1tickあたりに加算する速度ベクトルの最大値（異常加速・サーバーキック防止）
+  max-pull-velocity: 1.6
+  # 地面に立っているプレイヤーの踏ん張り重み
+  ground-weight: 1.0
+  # ハシゴ・ツタ・足場を登っているプレイヤーの重み（空中扱いで引き剥がされるのを防止）
+  climbing-weight: 1.5
+  # 空中にいるプレイヤーの重み（小さいほど引っ張られやすい）
+  air-weight: 0.35
+  # スニーク中の踏ん張りを有効にするか
+  sneak-anchor-enabled: true
+  # スニーク中の踏ん張り倍率
+  sneak-weight-multiplier: 2.5
+  # 落下中に鎖で吊り下げられた際、fallDistanceを軽減・抑制するか（飛行キック・理不尽落下死対策）
+  reduce-fall-distance-while-hanging: true
+  # 乗り物（ボート・トロッコ等）に乗っているプレイヤーを乗り物ごと引っ張るか
+  pull-vehicles: true
+
+# 視覚表現設定 (BlockDisplay)
+visual:
+  # 鎖を表示するか
+  enabled: true
+  # 使用するブロックマテリアル（Minecraft 26.3では IRON_CHAIN）
+  block-material: IRON_CHAIN
+  # 鎖の太さ（スケール X / Z）
+  thickness: 0.35
+  # 1リンクあたりの最大セグメント数
+  max-segments-per-link: 24
+  # 鎖に余裕があるときの最大垂れ下がり量（ブロック）
+  max-sag: 1.2
+  # 補間時間（tick）
+  interpolation-duration: 1
+  # 更新間隔（tick: 1 = 毎tick滑らか, 2 = 軽量化）
+  update-interval-ticks: 1
+  # 張力が高いときに発光色を変えるか
+  tension-glow-enabled: true
+  # 張力警告が始まる割合 (0.0 ~ 1.0)
+  tension-warning-ratio: 0.8
+  # ActionBarに張力ゲージを表示するか
+  actionbar-enabled: true
+
+# グループ・連結コマンド設定
+groups:
+  # デフォルトの連結トポロジー: CHAIN (直列) / RING (円状) / HUB (リーダー中心)
+  default-topology: CHAIN
+  # 1グループあたりの最大人数 (0以下で無制限)
+  max-group-size: 8
+  # /chain link で相手の承認 (/chain accept) を必須にするか
+  require-consent: true
+  # 連結リクエストの有効期限（秒）
+  request-timeout-seconds: 30
+  # 一般プレイヤーが /chain leave で自分から鎖を外せるようにするか
+  allow-self-unlink: true
+
+# リスポーン・ワールド移動・戦闘などの挙動設定
+gameplay:
+  # 死亡から復帰までのスペクテイター待機時間（秒）
+  respawn-wait-seconds: 10
+  # 復帰・TP合流直後の物理計算猶予時間（秒）
+  grace-period-seconds: 3
+  # クリエイティブモードのプレイヤーも鎖物理の対象にするか
+  affect-creative: false
+  # 同じグループのメンバー同士のPvP（フレンドリーファイア）を許可するか
+  friendly-fire: false

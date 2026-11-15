@@ -1,0 +1,122 @@
+package fox.ryukkun_.chainedTogetherMC.config
+
+import dev.dejvokep.boostedyaml.YamlDocument
+import dev.dejvokep.boostedyaml.dvs.versioning.BasicVersioning
+import dev.dejvokep.boostedyaml.settings.dumper.DumperSettings
+import dev.dejvokep.boostedyaml.settings.general.GeneralSettings
+import dev.dejvokep.boostedyaml.settings.loader.LoaderSettings
+import dev.dejvokep.boostedyaml.settings.updater.UpdaterSettings
+import fox.ryukkun_.chainedTogetherMC.model.ChainTopology
+import org.bukkit.Material
+import java.io.File
+import java.io.InputStream
+
+/**
+ * BoostedYAML を用いて config.yml を読み書き・マイグレーションする設定マネージャー。
+ */
+class PluginConfig(
+    private val dataFolder: File,
+    private val defaultResourceProvider: () -> InputStream?
+) {
+    private lateinit var yaml: YamlDocument
+
+    // Physics
+    var maxDistance: Double = 8.0; private set
+    var pullStrength: Double = 0.18; private set
+    var damping: Double = 0.25; private set
+    var maxPullVelocity: Double = 1.6; private set
+    var groundWeight: Double = 1.0; private set
+    var climbingWeight: Double = 1.5; private set
+    var airWeight: Double = 0.35; private set
+    var sneakAnchorEnabled: Boolean = true; private set
+    var sneakWeightMultiplier: Double = 2.5; private set
+    var reduceFallDistanceWhileHanging: Boolean = true; private set
+    var pullVehicles: Boolean = true; private set
+
+    // Visual
+    var visualEnabled: Boolean = true; private set
+    var blockMaterial: Material = Material.IRON_CHAIN; private set
+    var visualThickness: Double = 0.35; private set
+    var maxSegmentsPerLink: Int = 24; private set
+    var maxSag: Double = 1.2; private set
+    var interpolationDuration: Int = 1; private set
+    var updateIntervalTicks: Int = 1; private set
+    var tensionGlowEnabled: Boolean = true; private set
+    var tensionWarningRatio: Double = 0.8; private set
+    var actionbarEnabled: Boolean = true; private set
+
+    // Groups & Commands
+    var defaultTopology: ChainTopology = ChainTopology.CHAIN; private set
+    var maxGroupSize: Int = 8; private set
+    var requireConsent: Boolean = true; private set
+    var requestTimeoutSeconds: Int = 30; private set
+    var allowSelfUnlink: Boolean = true; private set
+
+    // Gameplay / Respawn
+    var respawnWaitSeconds: Int = 10; private set
+    var gracePeriodSeconds: Int = 3; private set
+    var affectCreative: Boolean = false; private set
+    var friendlyFire: Boolean = false; private set
+
+    fun loadOrReload() {
+        val configFile = File(dataFolder, "config.yml")
+        val defaults = defaultResourceProvider()
+            ?: error("Default config.yml not found in plugin resources")
+
+        yaml = defaults.use { stream ->
+            YamlDocument.create(
+                configFile,
+                stream,
+                GeneralSettings.DEFAULT,
+                LoaderSettings.builder().setAutoUpdate(true).build(),
+                DumperSettings.DEFAULT,
+                UpdaterSettings.builder().setVersioning(BasicVersioning("config-version")).build()
+            )
+        }
+        yaml.update()
+        yaml.save()
+
+        maxDistance = yaml.getDouble("physics.max-distance", 8.0).coerceAtLeast(1.0)
+        pullStrength = yaml.getDouble("physics.pull-strength", 0.18).coerceAtLeast(0.01)
+        damping = yaml.getDouble("physics.damping", 0.25).coerceIn(0.0, 1.0)
+        maxPullVelocity = yaml.getDouble("physics.max-pull-velocity", 1.6).coerceIn(0.2, 3.8)
+        groundWeight = yaml.getDouble("physics.ground-weight", 1.0).coerceAtLeast(0.01)
+        climbingWeight = yaml.getDouble("physics.climbing-weight", 1.5).coerceAtLeast(0.01)
+        airWeight = yaml.getDouble("physics.air-weight", 0.35).coerceAtLeast(0.01)
+        sneakAnchorEnabled = yaml.getBoolean("physics.sneak-anchor-enabled", true)
+        sneakWeightMultiplier = yaml.getDouble("physics.sneak-weight-multiplier", 2.5).coerceAtLeast(1.0)
+        reduceFallDistanceWhileHanging = yaml.getBoolean("physics.reduce-fall-distance-while-hanging", true)
+        pullVehicles = yaml.getBoolean("physics.pull-vehicles", true)
+
+        visualEnabled = yaml.getBoolean("visual.enabled", true)
+        blockMaterial = resolveChainMaterial(yaml.getString("visual.block-material", "IRON_CHAIN"))
+        visualThickness = yaml.getDouble("visual.thickness", 0.35).coerceIn(0.05, 1.5)
+        maxSegmentsPerLink = yaml.getInt("visual.max-segments-per-link", 24).coerceIn(2, 64)
+        maxSag = yaml.getDouble("visual.max-sag", 1.2).coerceAtLeast(0.0)
+        interpolationDuration = yaml.getInt("visual.interpolation-duration", 1).coerceIn(0, 10)
+        updateIntervalTicks = yaml.getInt("visual.update-interval-ticks", 1).coerceIn(1, 20)
+        tensionGlowEnabled = yaml.getBoolean("visual.tension-glow-enabled", true)
+        tensionWarningRatio = yaml.getDouble("visual.tension-warning-ratio", 0.8).coerceIn(0.1, 1.0)
+        actionbarEnabled = yaml.getBoolean("visual.actionbar-enabled", true)
+
+        defaultTopology = ChainTopology.fromStringOrNull(yaml.getString("groups.default-topology", "CHAIN"))
+            ?: ChainTopology.CHAIN
+        maxGroupSize = yaml.getInt("groups.max-group-size", 8)
+        requireConsent = yaml.getBoolean("groups.require-consent", true)
+        requestTimeoutSeconds = yaml.getInt("groups.request-timeout-seconds", 30).coerceAtLeast(5)
+        allowSelfUnlink = yaml.getBoolean("groups.allow-self-unlink", true)
+
+        respawnWaitSeconds = yaml.getInt("gameplay.respawn-wait-seconds", 10).coerceIn(1, 120)
+        gracePeriodSeconds = yaml.getInt("gameplay.grace-period-seconds", 3).coerceIn(0, 30)
+        affectCreative = yaml.getBoolean("gameplay.affect-creative", false)
+        friendlyFire = yaml.getBoolean("gameplay.friendly-fire", false)
+    }
+
+    private fun resolveChainMaterial(name: String): Material {
+        val direct = Material.matchMaterial(name)
+        if (direct != null && direct.isBlock) return direct
+        return Material.matchMaterial("IRON_CHAIN")
+            ?: Material.matchMaterial("CHAIN")
+            ?: Material.IRON_BARS
+    }
+}
