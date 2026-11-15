@@ -55,7 +55,7 @@ class PluginConfig(
     // Gameplay / Respawn
     var respawnWaitSeconds: Int = 10; private set
     var gracePeriodSeconds: Int = 3; private set
-    var affectCreative: Boolean = false; private set
+    var affectCreative: Boolean = true; private set
     var friendlyFire: Boolean = false; private set
 
     /**
@@ -132,7 +132,7 @@ class PluginConfig(
 
         respawnWaitSeconds = yaml.getInt("gameplay.respawn-wait-seconds", 10).coerceIn(1, 120)
         gracePeriodSeconds = yaml.getInt("gameplay.grace-period-seconds", 3).coerceIn(0, 30)
-        affectCreative = yaml.getBoolean("gameplay.affect-creative", false)
+        affectCreative = yaml.getBoolean("gameplay.affect-creative", true)
         friendlyFire = yaml.getBoolean("gameplay.friendly-fire", false)
 
         return warnings

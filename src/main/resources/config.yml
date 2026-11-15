@@ -69,6 +69,6 @@ gameplay:
   # 復帰・TP合流直後の物理計算猶予時間（秒）
   grace-period-seconds: 3
   # クリエイティブモードのプレイヤーも鎖物理の対象にするか
-  affect-creative: false
+  affect-creative: true
   # 同じグループのメンバー同士のPvP（フレンドリーファイア）を許可するか
   friendly-fire: false
