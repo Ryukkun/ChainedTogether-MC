@@ -24,11 +24,29 @@ class ChainPhysicsTask(
 
     private var tickCounter: Long = 0L
 
+    /** クライアント主導移動のプレイヤーの実速度（落下速度含む）を算出するための前tick座標キャッシュ */
+    private val lastPositions: MutableMap<UUID, Pair<UUID, Vec3>> = HashMap()
+    private val currentTrueVelocities: MutableMap<UUID, Vec3> = HashMap()
+
     override fun run() {
         tickCounter++
         val nowMillis = System.currentTimeMillis()
         val activeLinkTensions = HashMap<LinkPair, Double>()
         val playerMaxTension = HashMap<UUID, Pair<Double, Double>>() // UUID -> (distance, maxDistance)
+
+        // 全グループメンバーの実速度 (prevPos -> currentPos) を更新し、オフライン分を掃除
+        val activeMemberUuids = HashSet<UUID>()
+        for (group in groupManager.getAllGroups()) {
+            for (uuid in group.members) {
+                activeMemberUuids.add(uuid)
+                val p = Bukkit.getPlayer(uuid) ?: continue
+                if (p.isOnline) {
+                    updateTrueVelocity(p)
+                }
+            }
+        }
+        lastPositions.keys.retainAll(activeMemberUuids)
+        currentTrueVelocities.keys.retainAll(activeMemberUuids)
 
         for (group in groupManager.getAllGroups()) {
             val links = group.computeActiveLinks { uuid ->
@@ -114,6 +132,30 @@ class ChainPhysicsTask(
             sneakWeightMultiplier = config.sneakWeightMultiplier
         )
 
+    private fun updateTrueVelocity(player: Player) {
+        val targetEntity: Entity = if (config.pullVehicles && player.isInsideVehicle) {
+            player.vehicle ?: player
+        } else {
+            player
+        }
+        val loc = targetEntity.location
+        val worldUid = loc.world?.uid ?: return
+        val currentPos = Vec3(loc.x, loc.y, loc.z)
+        val prev = lastPositions.put(player.uniqueId, worldUid to currentPos)
+
+        val serverVel = targetEntity.velocity
+        val fallbackVel = Vec3(serverVel.x, serverVel.y, serverVel.z)
+
+        val trueVel = if (prev != null && prev.first == worldUid) {
+            val delta = currentPos - prev.second
+            // テレポート直後などの極端な座標飛びは実速度として扱わない
+            if (delta.lengthSquared() <= 25.0) delta else fallbackVel
+        } else {
+            fallbackVel
+        }
+        currentTrueVelocities[player.uniqueId] = trueVel
+    }
+
     private fun captureState(player: Player): PlayerPhysicsState {
         val targetEntity: Entity = if (config.pullVehicles && player.isInsideVehicle) {
             player.vehicle ?: player
@@ -121,12 +163,13 @@ class ChainPhysicsTask(
             player
         }
         val loc = targetEntity.location
-        val vel = targetEntity.velocity
+        val serverVel = targetEntity.velocity
+        val vel = currentTrueVelocities[player.uniqueId] ?: Vec3(serverVel.x, serverVel.y, serverVel.z)
         @Suppress("DEPRECATION")
         val onGround = targetEntity.isOnGround
         return PlayerPhysicsState(
             position = Vec3(loc.x, loc.y, loc.z),
-            velocity = Vec3(vel.x, vel.y, vel.z),
+            velocity = vel,
             isOnGround = onGround,
             isClimbing = player.isClimbing,
             isSneaking = player.isSneaking
@@ -135,13 +178,27 @@ class ChainPhysicsTask(
 
     private fun applyVelocityDelta(player: Player, delta: Vec3) {
         if (delta.lengthSquared() < 1e-8) return
-        val targetEntity: Entity = if (config.pullVehicles && player.isInsideVehicle) {
+        val inVehicle = config.pullVehicles && player.isInsideVehicle
+        val targetEntity: Entity = if (inVehicle) {
             player.vehicle ?: player
         } else {
             player
         }
-        val current = targetEntity.velocity
-        val next = Vec3(current.x + delta.x, current.y + delta.y, current.z + delta.z)
+
+        // プレイヤーはクライアント主導移動のため、player.velocity ではなく位置差分から求めた実速度（落下速度等）をベースにする
+        val baseVel = if (inVehicle) {
+            val v = targetEntity.velocity
+            Vec3(v.x, v.y, v.z)
+        } else {
+            val v = currentTrueVelocities[player.uniqueId] ?: run {
+                val sv = targetEntity.velocity
+                Vec3(sv.x, sv.y, sv.z)
+            }
+            @Suppress("DEPRECATION")
+            if (targetEntity.isOnGround && v.y < 0.0) Vec3(v.x, 0.0, v.z) else v
+        }
+
+        val next = (baseVel + delta)
             .clampLength(3.5) // Paper の Velocity component 上限(4.0)に対する絶対安全マージン
         targetEntity.velocity = Vector(next.x, next.y, next.z)
     }
