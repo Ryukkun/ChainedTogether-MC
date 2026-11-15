@@ -58,7 +58,11 @@ class PluginConfig(
     var affectCreative: Boolean = false; private set
     var friendlyFire: Boolean = false; private set
 
-    fun loadOrReload() {
+    /**
+     * config.yml を読み込み、設定値の妥当性チェックに伴う警告メッセージ一覧を返す。
+     */
+    fun loadOrReload(): List<String> {
+        val warnings = mutableListOf<String>()
         val configFile = File(dataFolder, "config.yml")
         val defaults = defaultResourceProvider()
             ?: error("Default config.yml not found in plugin resources")
@@ -76,10 +80,19 @@ class PluginConfig(
         yaml.update()
         yaml.save()
 
-        maxDistance = yaml.getDouble("physics.max-distance", 8.0).coerceAtLeast(1.0)
+        val rawMaxDist = yaml.getDouble("physics.max-distance", 8.0)
+        if (rawMaxDist < 1.0) warnings.add("physics.max-distance ($rawMaxDist) は 1.0 未満のため 1.0 に補正されました。")
+        maxDistance = rawMaxDist.coerceAtLeast(1.0)
+
         pullStrength = yaml.getDouble("physics.pull-strength", 0.18).coerceAtLeast(0.01)
         damping = yaml.getDouble("physics.damping", 0.25).coerceIn(0.0, 1.0)
-        maxPullVelocity = yaml.getDouble("physics.max-pull-velocity", 1.6).coerceIn(0.2, 3.8)
+
+        val rawMaxVel = yaml.getDouble("physics.max-pull-velocity", 1.6)
+        if (rawMaxVel !in 0.2..3.8) {
+            warnings.add("physics.max-pull-velocity ($rawMaxVel) は安全範囲 (0.2〜3.8) 外のため補正されました。")
+        }
+        maxPullVelocity = rawMaxVel.coerceIn(0.2, 3.8)
+
         groundWeight = yaml.getDouble("physics.ground-weight", 1.0).coerceAtLeast(0.01)
         climbingWeight = yaml.getDouble("physics.climbing-weight", 1.5).coerceAtLeast(0.01)
         airWeight = yaml.getDouble("physics.air-weight", 0.35).coerceAtLeast(0.01)
@@ -89,7 +102,13 @@ class PluginConfig(
         pullVehicles = yaml.getBoolean("physics.pull-vehicles", true)
 
         visualEnabled = yaml.getBoolean("visual.enabled", true)
-        blockMaterial = resolveChainMaterial(yaml.getString("visual.block-material", "IRON_CHAIN"))
+        val rawMatName = yaml.getString("visual.block-material", "IRON_CHAIN")
+        val resolvedMat = resolveChainMaterial(rawMatName)
+        if (!resolvedMat.name.equals(rawMatName, ignoreCase = true)) {
+            warnings.add("visual.block-material '$rawMatName' が無効なため '${resolvedMat.name}' にフォールバックしました。")
+        }
+        blockMaterial = resolvedMat
+
         visualThickness = yaml.getDouble("visual.thickness", 0.35).coerceIn(0.05, 1.5)
         maxSegmentsPerLink = yaml.getInt("visual.max-segments-per-link", 24).coerceIn(2, 64)
         maxSag = yaml.getDouble("visual.max-sag", 1.2).coerceAtLeast(0.0)
@@ -99,8 +118,13 @@ class PluginConfig(
         tensionWarningRatio = yaml.getDouble("visual.tension-warning-ratio", 0.8).coerceIn(0.1, 1.0)
         actionbarEnabled = yaml.getBoolean("visual.actionbar-enabled", true)
 
-        defaultTopology = ChainTopology.fromStringOrNull(yaml.getString("groups.default-topology", "CHAIN"))
-            ?: ChainTopology.CHAIN
+        val rawTopoName = yaml.getString("groups.default-topology", "CHAIN")
+        val parsedTopo = ChainTopology.fromStringOrNull(rawTopoName)
+        if (parsedTopo == null) {
+            warnings.add("groups.default-topology '$rawTopoName' が無効なため 'CHAIN' にフォールバックしました（有効値: CHAIN, RING, HUB）。")
+        }
+        defaultTopology = parsedTopo ?: ChainTopology.CHAIN
+
         maxGroupSize = yaml.getInt("groups.max-group-size", 8)
         requireConsent = yaml.getBoolean("groups.require-consent", true)
         requestTimeoutSeconds = yaml.getInt("groups.request-timeout-seconds", 30).coerceAtLeast(5)
@@ -110,6 +134,8 @@ class PluginConfig(
         gracePeriodSeconds = yaml.getInt("gameplay.grace-period-seconds", 3).coerceIn(0, 30)
         affectCreative = yaml.getBoolean("gameplay.affect-creative", false)
         friendlyFire = yaml.getBoolean("gameplay.friendly-fire", false)
+
+        return warnings
     }
 
     private fun resolveChainMaterial(name: String): Material {

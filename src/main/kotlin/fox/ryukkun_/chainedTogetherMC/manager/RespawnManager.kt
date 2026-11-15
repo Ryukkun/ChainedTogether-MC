@@ -42,6 +42,11 @@ class RespawnManager(
 
     fun isWaitingForRespawn(uuid: UUID): Boolean = waitingSessions.containsKey(uuid)
 
+    fun getRemainingRespawnSeconds(uuid: UUID): Int {
+        val session = waitingSessions[uuid] ?: return 0
+        return ceil(session.remainingTicks / 20.0).toInt().coerceAtLeast(1)
+    }
+
     fun isInternalSpectateChange(uuid: UUID): Boolean = uuid in internalSpectateChangeGuard
 
     /**

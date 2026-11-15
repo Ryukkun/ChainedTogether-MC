@@ -50,6 +50,10 @@ class PlayerLifecycleListener(
     fun onStopSpectating(event: PlayerStopSpectatingEntityEvent) {
         if (respawnManager.shouldPreventStopSpectating(event.player)) {
             event.isCancelled = true
+            val sec = respawnManager.getRemainingRespawnSeconds(event.player.uniqueId)
+            event.player.sendActionBar(
+                Messages.parseRaw("<red>復活待機中（残り <bold>${sec}秒</bold>）はチームメンバーの視点から離れられません</red>")
+            )
         }
     }
 
@@ -68,6 +72,10 @@ class PlayerLifecycleListener(
             val targetTeammate = respawnManager.findAliveTeammate(group, player.uniqueId, player.world.uid)
             if (targetTeammate != null && event.to.distanceSquared(targetTeammate.location) > 25.0) {
                 event.isCancelled = true
+                val sec = respawnManager.getRemainingRespawnSeconds(player.uniqueId)
+                player.sendActionBar(
+                    Messages.parseRaw("<red>復活待機中（残り <bold>${sec}秒</bold>）は他の場所へ移動できません</red>")
+                )
             }
         }
     }

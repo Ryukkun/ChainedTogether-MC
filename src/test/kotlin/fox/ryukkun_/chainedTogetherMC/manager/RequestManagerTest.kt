@@ -21,9 +21,12 @@ class RequestManagerTest {
 
         // 期限切れ (31秒後)
         assertNull(manager.getPendingRequest(u2, u1, now + 31_000L))
+        assertEquals(0, manager.getPendingRequests(u2, now + 31_000L).size)
 
-        // 再作成して consume
+        // 再作成して残り秒数と consume を検証
         manager.createRequest(u1, u2, now)
+        assertEquals(25, manager.getRemainingSeconds(u1, u2, now + 5_000L))
+        assertEquals(1, manager.getPendingRequests(u2, now + 5_000L).size)
         val consumed = manager.consumeRequest(u2, null, now + 5_000L)
         assertNotNull(consumed)
         assertEquals(u1, consumed?.senderUuid)

@@ -50,6 +50,24 @@ class RequestManager(
         }
     }
 
+    fun getPendingRequests(
+        targetUuid: UUID,
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<LinkRequest> {
+        cleanupExpired(nowMillis)
+        return incomingRequests[targetUuid]?.values?.toList() ?: emptyList()
+    }
+
+    fun getRemainingSeconds(
+        senderUuid: UUID,
+        targetUuid: UUID,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Int? {
+        val req = getPendingRequest(targetUuid, senderUuid, nowMillis) ?: return null
+        val diffMillis = (req.expiresAtMillis - nowMillis).coerceAtLeast(0L)
+        return ((diffMillis + 999L) / 1000L).toInt()
+    }
+
     fun consumeRequest(
         targetUuid: UUID,
         senderUuid: UUID? = null,

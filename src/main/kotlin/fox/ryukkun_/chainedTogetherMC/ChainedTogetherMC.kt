@@ -31,7 +31,10 @@ class ChainedTogetherMC : JavaPlugin() {
 
     override fun onEnable() {
         pluginConfig = PluginConfig(dataFolder) { getResource("config.yml") }
-        pluginConfig.loadOrReload()
+        val configWarnings = pluginConfig.loadOrReload()
+        for (warning in configWarnings) {
+            logger.warning(warning)
+        }
 
         groupManager = GroupManager { pluginConfig.defaultTopology }
         requestManager = RequestManager { pluginConfig.requestTimeoutSeconds }
