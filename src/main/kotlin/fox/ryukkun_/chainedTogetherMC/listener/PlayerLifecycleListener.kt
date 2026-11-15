@@ -119,32 +119,40 @@ class PlayerLifecycleListener(
         if (leaderUuid in respawnManager.worldTransferGuard) return
 
         // 死亡待機中（スペクテイター）のプレイヤー自身の移動では全員TPを発火させない
-        if (!respawnManager.isPlayerAliveAndActive(leader)) return
+        if (!leader.isOnline || leader.isDead || respawnManager.isWaitingForRespawn(leaderUuid)) return
 
         val group = groupManager.getGroupByPlayer(leaderUuid) ?: return
-        val destination = leader.location.clone()
-        val graceMillis = config.gracePeriodSeconds * 1000L
 
-        // 旧ワールドに残っていた鎖表示を一旦クリアし、新ワールドで再生成させる
+        // 旧ワールドに残っていた鎖表示を一旦クリア
         for (memberUuid in group.members) {
             visualManager.removeVisualsForPlayer(memberUuid)
         }
-        group.setGracePeriod(leaderUuid, graceMillis)
 
-        for (memberUuid in group.members) {
-            if (memberUuid == leaderUuid) continue
-            val member = Bukkit.getPlayer(memberUuid) ?: continue
-            if (!member.isOnline) continue
+        // ディメンション移動直後のエンティティ・チャンク遷移が確定する 1 tick 後に全員を追従TPさせる
+        Bukkit.getScheduler().runTask(plugin, Runnable {
+            if (!leader.isOnline || leader.isDead) return@Runnable
+            val currentGroup = groupManager.getGroupByPlayer(leaderUuid) ?: return@Runnable
+            val destination = leader.location.clone()
+            val targetWorldUid = destination.world?.uid ?: return@Runnable
+            val graceMillis = config.gracePeriodSeconds * 1000L
 
-            if (member.world.uid != destination.world?.uid) {
-                respawnManager.safeTeleport(member, destination)
-                group.setGracePeriod(memberUuid, graceMillis)
-                Messages.send(
-                    member,
-                    "<aqua><player> が別ワールドへ移動したため、グループ全員で一緒に移動しました！</aqua>",
-                    Messages.tag("player", leader.name)
-                )
+            currentGroup.setGracePeriod(leaderUuid, graceMillis)
+
+            for (memberUuid in currentGroup.members) {
+                if (memberUuid == leaderUuid) continue
+                val member = Bukkit.getPlayer(memberUuid) ?: continue
+                if (!member.isOnline) continue
+
+                if (member.world.uid != targetWorldUid) {
+                    respawnManager.safeTeleport(member, destination)
+                    currentGroup.setGracePeriod(memberUuid, graceMillis)
+                    Messages.send(
+                        member,
+                        "<aqua><player> が別ワールドへ移動したため、グループ全員で一緒に移動しました！</aqua>",
+                        Messages.tag("player", leader.name)
+                    )
+                }
             }
-        }
+        })
     }
 }

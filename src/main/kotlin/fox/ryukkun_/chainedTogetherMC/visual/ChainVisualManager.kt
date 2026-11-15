@@ -127,11 +127,10 @@ class ChainVisualManager(
                 removed.remove()
             }
 
-            val shouldGlow = config.tensionGlowEnabled && tensionRatio >= config.tensionWarningRatio
             val glowColor = when {
-                !shouldGlow -> null
-                tensionRatio >= 1.0 -> Color.fromRGB(255, 50, 50)
-                else -> Color.fromRGB(255, 170, 40)
+                config.tensionGlowEnabled && tensionRatio >= 1.0 -> Color.fromRGB(255, 50, 50)
+                config.tensionGlowEnabled && tensionRatio >= config.tensionWarningRatio -> Color.fromRGB(255, 170, 40)
+                else -> Color.fromRGB(255, 255, 255)
             }
 
             // 各セグメントの座標と Transformation を更新
@@ -154,13 +153,8 @@ class ChainVisualManager(
                     identityRightRot
                 )
 
-                if (shouldGlow && glowColor != null) {
-                    display.isGlowing = true
-                    display.glowColorOverride = glowColor
-                } else if (display.isGlowing) {
-                    display.isGlowing = false
-                    display.glowColorOverride = null
-                }
+                display.isGlowing = true
+                display.glowColorOverride = glowColor
             }
         }
     }
