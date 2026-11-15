@@ -1,0 +1,142 @@
+package fox.ryukkun_.chainedTogetherMC.listener
+
+import com.destroystokyo.paper.event.player.PlayerStopSpectatingEntityEvent
+import fox.ryukkun_.chainedTogetherMC.config.Messages
+import fox.ryukkun_.chainedTogetherMC.config.PluginConfig
+import fox.ryukkun_.chainedTogetherMC.manager.GroupManager
+import fox.ryukkun_.chainedTogetherMC.manager.RequestManager
+import fox.ryukkun_.chainedTogetherMC.manager.RespawnManager
+import fox.ryukkun_.chainedTogetherMC.visual.ChainVisualManager
+import org.bukkit.Bukkit
+import org.bukkit.event.EventHandler
+import org.bukkit.event.EventPriority
+import org.bukkit.event.Listener
+import org.bukkit.event.entity.PlayerDeathEvent
+import org.bukkit.event.player.PlayerChangedWorldEvent
+import org.bukkit.event.player.PlayerQuitEvent
+import org.bukkit.event.player.PlayerRespawnEvent
+import org.bukkit.event.player.PlayerTeleportEvent
+import org.bukkit.plugin.Plugin
+
+/**
+ * 死亡・リスポーン・スペクテイター強制ride・ログアウト離脱・ワールド移動の全員同時TPを制御するリスナー。
+ */
+class PlayerLifecycleListener(
+    private val plugin: Plugin,
+    private val config: PluginConfig,
+    private val groupManager: GroupManager,
+    private val respawnManager: RespawnManager,
+    private val requestManager: RequestManager,
+    private val visualManager: ChainVisualManager
+) : Listener {
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    fun onPlayerDeath(event: PlayerDeathEvent) {
+        respawnManager.handlePlayerDeath(event.player)
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onPlayerRespawn(event: PlayerRespawnEvent) {
+        val overrideLoc = respawnManager.handlePlayerRespawnEvent(event.player)
+        if (overrideLoc != null) {
+            event.respawnLocation = overrideLoc
+        }
+    }
+
+    /**
+     * 死亡後10秒待機中かつ生存メンバーがいる場合、Shift入力によるスペクテイター視点からの離脱を禁止する。
+     */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onStopSpectating(event: PlayerStopSpectatingEntityEvent) {
+        if (respawnManager.shouldPreventStopSpectating(event.player)) {
+            event.isCancelled = true
+        }
+    }
+
+    /**
+     * 死亡後10秒待機中（生存メンバー視点に強制固定中）にスペクテイターメニューで無関係な場所へTPすることを防ぐ。
+     */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onSpectatorTeleport(event: PlayerTeleportEvent) {
+        val player = event.player
+        if (event.cause != PlayerTeleportEvent.TeleportCause.SPECTATE) return
+        if (player.uniqueId in respawnManager.worldTransferGuard) return
+        if (respawnManager.isInternalSpectateChange(player.uniqueId)) return
+
+        if (respawnManager.shouldPreventStopSpectating(player)) {
+            val group = groupManager.getGroupByPlayer(player.uniqueId) ?: return
+            val targetTeammate = respawnManager.findAliveTeammate(group, player.uniqueId, player.world.uid)
+            if (targetTeammate != null && event.to.distanceSquared(targetTeammate.location) > 25.0) {
+                event.isCancelled = true
+            }
+        }
+    }
+
+    /**
+     * ログアウト時はグループから離脱し、死亡待機中だった場合は GameMode を元に戻す。
+     */
+    @EventHandler(priority = EventPriority.MONITOR)
+    fun onPlayerQuit(event: PlayerQuitEvent) {
+        val player = event.player
+        val uuid = player.uniqueId
+
+        // 1. 死亡10秒待機中だった場合はスペクテイター状態を解除し元のGameModeへ復元
+        respawnManager.handlePlayerQuit(player)
+
+        // 2. 鎖エンティティと未承認リクエストをクリア
+        visualManager.removeVisualsForPlayer(uuid)
+        requestManager.clearRequestsFor(uuid)
+
+        // 3. 所属グループから離脱
+        val group = groupManager.removePlayerFromCurrentGroup(uuid, autoDisbandIfSingle = false) ?: return
+        for (memberUuid in group.members) {
+            val member = Bukkit.getPlayer(memberUuid) ?: continue
+            Messages.send(
+                member,
+                "<yellow><player> がログアウトしたためグループから離脱しました。</yellow>",
+                Messages.tag("player", player.name)
+            )
+        }
+    }
+
+    /**
+     * ワールド移動時は、誰か1人が移動すればグループ全員で一緒にそのワールド・座標へ移動する。
+     */
+    @EventHandler(priority = EventPriority.MONITOR)
+    fun onPlayerChangedWorld(event: PlayerChangedWorldEvent) {
+        val leader = event.player
+        val leaderUuid = leader.uniqueId
+
+        // 追従TPによる連鎖発火を防止
+        if (leaderUuid in respawnManager.worldTransferGuard) return
+
+        // 死亡待機中（スペクテイター）のプレイヤー自身の移動では全員TPを発火させない
+        if (!respawnManager.isPlayerAliveAndActive(leader)) return
+
+        val group = groupManager.getGroupByPlayer(leaderUuid) ?: return
+        val destination = leader.location.clone()
+        val graceMillis = config.gracePeriodSeconds * 1000L
+
+        // 旧ワールドに残っていた鎖表示を一旦クリアし、新ワールドで再生成させる
+        for (memberUuid in group.members) {
+            visualManager.removeVisualsForPlayer(memberUuid)
+        }
+        group.setGracePeriod(leaderUuid, graceMillis)
+
+        for (memberUuid in group.members) {
+            if (memberUuid == leaderUuid) continue
+            val member = Bukkit.getPlayer(memberUuid) ?: continue
+            if (!member.isOnline) continue
+
+            if (member.world.uid != destination.world?.uid) {
+                respawnManager.safeTeleport(member, destination)
+                group.setGracePeriod(memberUuid, graceMillis)
+                Messages.send(
+                    member,
+                    "<aqua><player> が別ワールドへ移動したため、グループ全員で一緒に移動しました！</aqua>",
+                    Messages.tag("player", leader.name)
+                )
+            }
+        }
+    }
+}
