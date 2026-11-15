@@ -4,3 +4,18 @@ version: '${version}'
 main: fox.ryukkun_.chainedTogetherMC.ChainedTogetherMC
 api-version: '26.3'
 load: POSTWORLD
+description: Physics-based Chained Together plugin for PaperMC
+
+commands:
+  chain:
+    description: ChainedTogether main command
+    aliases: [ct, chainedtogether]
+    usage: /chain <link|accept|deny|leave|info|admin>
+
+permissions:
+  chainedtogether.use:
+    description: Allows players to link, accept, deny, leave, and view chain groups
+    default: true
+  chainedtogether.admin:
+    description: Allows administrators to manage all chain groups and reload configuration
+    default: op
