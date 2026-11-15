@@ -3,16 +3,16 @@ package fox.ryukkun_.chainedTogetherMC.physics
 import kotlin.math.min
 
 /**
- * PBD 鎖軸速度射影法（Velocity Projection）を用いた物理演算ロジック。
- * 前tickの速度に力を加算するのではなく、「鎖方向の目標引き戻し速度」へ射影し、
- * 鎖に垂直な成分（落下速度や振り子運動）をそのまま保存することで、暴走を防ぎつつ自然な落下を実現する。
+ * 2ステップ合力ベクトル方式によるシンプル＆堅牢な PBD 速度射影物理演算。
+ * Step 1: 各リンクが純粋な鎖方向の引き戻しベクトルのみを算出する（支点前提・二乗項なし）。
+ * Step 2: プレイヤーごとに全リンクからの合力を合成し、1回だけ接線速度・バニラ同等減衰・重力射影を適用する。
  */
 object ChainPhysicsCalculator {
 
-    private const val GRAVITY_PER_TICK = -0.075
+    private const val GRAVITY_PER_TICK = -0.05
     private const val GROUND_PERP_HORIZONTAL_DAMPING = 0.65
-    private const val AIR_PERP_DAMPING = 0.98
-    private const val MAX_CENTRIPETAL_SPEED = 0.6
+    private const val AIR_PERP_HORIZONTAL_DAMPING = 0.90
+    private const val AIR_PERP_VERTICAL_DAMPING = 0.98
     private const val PAPER_SAFE_MAX_SPEED = 3.5
 
     /**
@@ -31,7 +31,7 @@ object ChainPhysicsCalculator {
     }
 
     /**
-     * 2人のプレイヤーの状態から、今tickで適用すべき目標速度ベクトル（不要なら null）を計算する。
+     * Step 1: 2人のプレイヤーの状態から、各リンクの純粋な鎖方向引き戻しベクトル（不要なら null）を計算する。
      */
     fun calculateStep(
         stateA: PlayerPhysicsState,
@@ -49,8 +49,8 @@ object ChainPhysicsCalculator {
                 distance = if (distance.isFinite()) distance else 0.0,
                 tensionRatio = tensionRatio,
                 isTaut = false,
-                targetVelocityA = null,
-                targetVelocityB = null,
+                pullVectorA = null,
+                pullVectorB = null,
                 isAHanging = false,
                 isBHanging = false
             )
@@ -67,7 +67,7 @@ object ChainPhysicsCalculator {
         val shareA = weightB / totalWeight
         val shareB = weightA / totalWeight
 
-        // 超過距離に比例した「目標引き戻し速さ」（前tickに加算しないため絶対に発散しない）
+        // 超過距離に比例した「目標引き戻し速さ」
         val basePullSpeed = excess * params.pullStrength
         val desiredSpeedA = min(params.maxPullVelocity, basePullSpeed * shareA)
         val desiredSpeedB = min(params.maxPullVelocity, basePullSpeed * shareB)
@@ -77,68 +77,84 @@ object ChainPhysicsCalculator {
         val isBHanging = !stateB.isAnchoredSurface && stateA.isAnchoredSurface &&
             (stateA.position.y - stateB.position.y) > 1.0
 
-        val targetA = projectEndpointVelocity(stateA, dirAB, desiredSpeedA, distance)
-        val targetB = projectEndpointVelocity(stateB, dirBA, desiredSpeedB, distance)
+        val pullA = computeLinkPullVector(stateA, dirAB, desiredSpeedA)
+        val pullB = computeLinkPullVector(stateB, dirBA, desiredSpeedB)
 
         return PhysicsStepResult(
             distance = distance,
             tensionRatio = tensionRatio,
             isTaut = true,
-            targetVelocityA = targetA,
-            targetVelocityB = targetB,
+            pullVectorA = pullA,
+            pullVectorB = pullB,
             isAHanging = isAHanging,
             isBHanging = isBHanging
         )
     }
 
-    private fun projectEndpointVelocity(
+    private fun computeLinkPullVector(
         state: PlayerPhysicsState,
         dirTowardOther: Vec3,
-        desiredPullSpeed: Double,
-        distance: Double
+        desiredPullSpeed: Double
     ): Vec3? {
         if (desiredPullSpeed <= 1e-4) return null
+        // すでに目標速度以上で相手に向かって近づいている場合はこのリンクからの引き戻しは不要
+        if (state.velocity.dot(dirTowardOther) >= desiredPullSpeed - 1e-4) {
+            return null
+        }
+        return dirTowardOther * desiredPullSpeed
+    }
 
-        val vParallel = state.velocity.dot(dirTowardOther)
-        // 鎖と垂直な接線速度成分を抽出
-        val vPerp = state.velocity - (dirTowardOther * vParallel)
+    /**
+     * Step 2: プレイヤーに作用する全リンクの引き戻しベクトルを合算し、最終的な目標速度を1回だけ算出する。
+     */
+    fun resolvePlayerVelocity(
+        state: PlayerPhysicsState,
+        pullVectors: List<Vec3>,
+        params: PhysicsParameters
+    ): Vec3? {
+        if (pullVectors.isEmpty()) return null
 
-        val adjustedPerp: Vec3
-        val centripetalSpeed: Double
+        var netPull = Vec3.ZERO
+        for (p in pullVectors) {
+            netPull += p
+        }
+        netPull = netPull.clampLength(params.maxPullVelocity)
 
-        if (state.isAnchoredSurface) {
-            // 地上・ハシゴ上: 摩擦として水平接線成分を強めに減衰させ、地面めり込み(-Y)を防ぐ
+        val pullSpeed = netPull.length()
+        if (pullSpeed <= 1e-4) return null
+
+        val dir = netPull * (1.0 / pullSpeed)
+        val vParallel = state.velocity.dot(dir)
+        // 合力方向に対してすでに十分な速度で動いている場合は介入しない
+        if (vParallel >= pullSpeed - 1e-4) {
+            return null
+        }
+
+        val vPerp = state.velocity - (dir * vParallel)
+        val adjustedPerp = if (state.isAnchoredSurface) {
+            // 地上・ハシゴ: 摩擦として水平接線成分を減衰させ、地面めり込み(-Y)を防ぐ
             val perpY = if (state.isOnGround && vPerp.y < 0.0) 0.0 else vPerp.y
-            adjustedPerp = Vec3(
+            Vec3(
                 vPerp.x * GROUND_PERP_HORIZONTAL_DAMPING,
                 perpY,
                 vPerp.z * GROUND_PERP_HORIZONTAL_DAMPING
             )
-            centripetalSpeed = 0.0
         } else {
-            // 空中・スイング中:
-            // 1. 重力ベクトル g=(0, GRAVITY_PER_TICK, 0) を鎖に垂直な接線平面へ射影し、振り子の復元加速度を得る
-            val gDotU = GRAVITY_PER_TICK * dirTowardOther.y
+            // 空中: 重力を合力方向の直交平面へ射影して緩やかな振り子復元力を得つつ、バニラ同等の水平減衰(0.90)でWキー暴走を防ぐ
+            val gDotDir = GRAVITY_PER_TICK * dir.y
             val gPerp = Vec3(
-                -gDotU * dirTowardOther.x,
-                GRAVITY_PER_TICK - gDotU * dirTowardOther.y,
-                -gDotU * dirTowardOther.z
+                -gDotDir * dir.x,
+                GRAVITY_PER_TICK - gDotDir * dir.y,
+                -gDotDir * dir.z
             )
-            // 2. 空気抵抗のみの軽い減衰(0.98)でスイングの慣性を保持する
-            adjustedPerp = (vPerp + gPerp) * AIR_PERP_DAMPING
-            // 3. 接線速度に応じた向心速度補正 (v_perp^2 / L) を加えて円弧軌道を維持する
-            centripetalSpeed = min(MAX_CENTRIPETAL_SPEED, adjustedPerp.lengthSquared() / distance.coerceAtLeast(0.5))
+            val withGravity = vPerp + gPerp
+            Vec3(
+                withGravity.x * AIR_PERP_HORIZONTAL_DAMPING,
+                withGravity.y * AIR_PERP_VERTICAL_DAMPING,
+                withGravity.z * AIR_PERP_HORIZONTAL_DAMPING
+            )
         }
 
-        val effectivePullSpeed = min(PAPER_SAFE_MAX_SPEED, desiredPullSpeed + centripetalSpeed)
-
-        // すでに目標速度以上で相手に向かって近づいている場合は介入せずスキップ（オーバーシュート・暴走防止）
-        if (vParallel >= effectivePullSpeed - 1e-4) {
-            return null
-        }
-
-        val pullVec = dirTowardOther * effectivePullSpeed
-        val combined = pullVec + adjustedPerp
-        return combined.clampLength(PAPER_SAFE_MAX_SPEED)
+        return (netPull + adjustedPerp).clampLength(PAPER_SAFE_MAX_SPEED)
     }
 }

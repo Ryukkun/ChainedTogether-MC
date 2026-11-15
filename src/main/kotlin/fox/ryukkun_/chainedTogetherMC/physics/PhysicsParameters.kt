@@ -68,15 +68,15 @@ data class PhysicsParameters(
 )
 
 /**
- * 1ペアに対する1tick分の物理計算結果。
- * 介入が不要な場合（自由移動範囲内、またはすでに目標速度以上で相手へ近づいている場合）は targetVelocity が null になる。
+ * 1ペアに対する1tick分の物理計算結果（鎖方向の純粋な引き戻しベクトル）。
+ * 介入が不要な場合（自由移動範囲内、またはすでに目標速度以上で相手へ近づいている場合）は pullVector が null になる。
  */
 data class PhysicsStepResult(
     val distance: Double,
     val tensionRatio: Double,
     val isTaut: Boolean,
-    val targetVelocityA: Vec3?,
-    val targetVelocityB: Vec3?,
+    val pullVectorA: Vec3?,
+    val pullVectorB: Vec3?,
     val isAHanging: Boolean,
     val isBHanging: Boolean
 )

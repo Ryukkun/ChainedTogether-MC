@@ -77,8 +77,9 @@ class ChainPhysicsTask(
 
             val params = buildPhysicsParams(group)
 
-            // 複数リンクから同時に引っ張られる場合の目標速度リスト（平均化して多重加算を防ぐ）
-            val pendingTargetVelocities = HashMap<UUID, MutableList<Vec3>>()
+            // 複数リンクから同時に引っ張られる場合の純粋引っ張りベクトルリスト（プレイヤーごとに合算して適用）
+            val pendingPulls = HashMap<UUID, MutableList<Vec3>>()
+            val capturedStates = HashMap<UUID, PlayerPhysicsState>()
             val hangingPlayers = HashSet<UUID>()
 
             for (link in links) {
@@ -86,8 +87,8 @@ class ChainPhysicsTask(
                 val playerB = onlinePlayers[link.second] ?: continue
                 if (playerA.world.uid != playerB.world.uid) continue
 
-                val stateA = captureState(playerA)
-                val stateB = captureState(playerB)
+                val stateA = capturedStates.getOrPut(playerA.uniqueId) { captureState(playerA) }
+                val stateB = capturedStates.getOrPut(playerB.uniqueId) { captureState(playerB) }
 
                 val step = ChainPhysicsCalculator.calculateStep(stateA, stateB, params)
                 activeLinkTensions[link] = step.tensionRatio
@@ -103,28 +104,23 @@ class ChainPhysicsTask(
                 }
 
                 if (step.isTaut) {
-                    step.targetVelocityA?.let { target ->
-                        pendingTargetVelocities.getOrPut(playerA.uniqueId) { ArrayList(2) }.add(target)
+                    step.pullVectorA?.let { pull ->
+                        pendingPulls.getOrPut(playerA.uniqueId) { ArrayList(2) }.add(pull)
                     }
-                    step.targetVelocityB?.let { target ->
-                        pendingTargetVelocities.getOrPut(playerB.uniqueId) { ArrayList(2) }.add(target)
+                    step.pullVectorB?.let { pull ->
+                        pendingPulls.getOrPut(playerB.uniqueId) { ArrayList(2) }.add(pull)
                     }
                     if (step.isAHanging) hangingPlayers.add(playerA.uniqueId)
                     if (step.isBHanging) hangingPlayers.add(playerB.uniqueId)
                 }
             }
 
-            // 目標速度を各プレイヤー（または乗車中の乗り物）に適用
-            for ((uuid, targets) in pendingTargetVelocities) {
+            // 全リンクの合力をプレイヤーごとに1回だけ解決し、目標速度を適用
+            for ((uuid, pulls) in pendingPulls) {
                 val player = onlinePlayers[uuid] ?: continue
-                val averaged = if (targets.size == 1) {
-                    targets[0]
-                } else {
-                    var sum = Vec3.ZERO
-                    for (t in targets) sum += t
-                    sum * (1.0 / targets.size.toDouble())
-                }
-                applyTargetVelocity(player, averaged)
+                val state = capturedStates[uuid] ?: continue
+                val resolvedVelocity = ChainPhysicsCalculator.resolvePlayerVelocity(state, pulls, params) ?: continue
+                applyTargetVelocity(player, resolvedVelocity)
 
                 if (config.reduceFallDistanceWhileHanging && uuid in hangingPlayers) {
                     // 鎖で宙吊りになっている間は落下ダメージ蓄積と飛行キック判定を緩和

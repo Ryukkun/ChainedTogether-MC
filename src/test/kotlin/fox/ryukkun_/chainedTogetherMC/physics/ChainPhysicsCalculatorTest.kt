@@ -32,14 +32,14 @@ class ChainPhysicsCalculatorTest {
         )
         val zeroStep = ChainPhysicsCalculator.calculateStep(stateSame, stateSame, defaultParams)
         assertFalse(zeroStep.isTaut)
-        assertNull(zeroStep.targetVelocityA)
-        assertNull(zeroStep.targetVelocityB)
+        assertNull(zeroStep.pullVectorA)
+        assertNull(zeroStep.pullVectorB)
 
         val stateWithin = stateSame.copy(position = Vec3(17.5, 64.0, 10.0))
         val withinStep = ChainPhysicsCalculator.calculateStep(stateSame, stateWithin, defaultParams)
         assertFalse(withinStep.isTaut)
-        assertNull(withinStep.targetVelocityA)
-        assertNull(withinStep.targetVelocityB)
+        assertNull(withinStep.pullVectorA)
+        assertNull(withinStep.pullVectorB)
     }
 
     @Test
@@ -60,8 +60,8 @@ class ChainPhysicsCalculatorTest {
         )
         val step = ChainPhysicsCalculator.calculateStep(stateA, stateB, defaultParams)
         assertTrue(step.isTaut)
-        assertNull(step.targetVelocityA, "Player A already approaching fast enough should not be overridden")
-        assertNotNull(step.targetVelocityB)
+        assertNull(step.pullVectorA, "Player A already approaching fast enough should not be overridden")
+        assertNotNull(step.pullVectorB)
     }
 
     @Test
@@ -82,7 +82,7 @@ class ChainPhysicsCalculatorTest {
         )
 
         val step = ChainPhysicsCalculator.calculateStep(fallingA, anchoredB, defaultParams)
-        val targetA = step.targetVelocityA
+        val targetA = ChainPhysicsCalculator.resolvePlayerVelocity(fallingA, listOfNotNull(step.pullVectorA), defaultParams)
         assertNotNull(targetA)
         assertTrue(targetA!!.x > 0.1, "Player A should be pulled horizontally toward B")
         assertTrue(targetA.y <= -1.2, "Falling velocity (-1.2) should be preserved with gravity compensation")
@@ -98,7 +98,8 @@ class ChainPhysicsCalculatorTest {
         for (tick in 1..100) {
             val stateA = PlayerPhysicsState(posA, velA, isOnGround = true, isClimbing = false, isSneaking = false)
             val step = ChainPhysicsCalculator.calculateStep(stateA, stateB, defaultParams)
-            val nextVel = step.targetVelocityA ?: velA
+            val resolved = ChainPhysicsCalculator.resolvePlayerVelocity(stateA, listOfNotNull(step.pullVectorA), defaultParams)
+            val nextVel = resolved ?: velA
             assertTrue(nextVel.length() <= defaultParams.maxPullVelocity + 0.1, "Velocity diverged at tick $tick: $nextVel")
             velA = nextVel
             posA += velA
@@ -131,8 +132,8 @@ class ChainPhysicsCalculatorTest {
         assertTrue(step.isAHanging)
         assertFalse(step.isBHanging)
 
-        val targetA = step.targetVelocityA!!
-        val targetB = step.targetVelocityB!!
+        val targetA = ChainPhysicsCalculator.resolvePlayerVelocity(fallingA, listOfNotNull(step.pullVectorA), defaultParams)!!
+        val targetB = ChainPhysicsCalculator.resolvePlayerVelocity(anchoredB, listOfNotNull(step.pullVectorB), defaultParams)!!
         assertTrue(targetA.y > 0.2, "Falling player A should receive upward pull")
         assertTrue(
             targetA.length() > targetB.length() * 5.0,
@@ -154,13 +155,15 @@ class ChainPhysicsCalculatorTest {
         val stateB = PlayerPhysicsState(Vec3(1000.0, 64.0, 0.0), Vec3.ZERO, true, false, false)
 
         val step = ChainPhysicsCalculator.calculateStep(stateA, stateB, defaultParams)
-        assertEquals(defaultParams.maxPullVelocity, step.targetVelocityA!!.length(), 1e-6)
-        assertEquals(defaultParams.maxPullVelocity, step.targetVelocityB!!.length(), 1e-6)
+        val targetA = ChainPhysicsCalculator.resolvePlayerVelocity(stateA, listOfNotNull(step.pullVectorA), defaultParams)!!
+        val targetB = ChainPhysicsCalculator.resolvePlayerVelocity(stateB, listOfNotNull(step.pullVectorB), defaultParams)!!
+        assertEquals(defaultParams.maxPullVelocity, targetA.length(), 1e-6)
+        assertEquals(defaultParams.maxPullVelocity, targetB.length(), 1e-6)
     }
 
     @Test
     fun `diagonal hanging player receives horizontal restoring acceleration toward directly below anchor`() {
-        // 支点 B=(0, 64, 0) に対して A=(6, 58, 0) に斜め下にぶら下がっている状態 (距離 約8.48m > maxDistance 8.0m)
+        // B=(0, 64, 0) に対して A=(6, 58, 0) に斜め下にぶら下がっている状態 (距離 約8.48m > maxDistance 8.0m)
         val hangingA = PlayerPhysicsState(
             position = Vec3(6.0, 58.0, 0.0),
             velocity = Vec3.ZERO,
@@ -177,32 +180,58 @@ class ChainPhysicsCalculatorTest {
         )
 
         val step = ChainPhysicsCalculator.calculateStep(hangingA, anchorB, defaultParams)
-        val targetA = step.targetVelocityA!!
-        // 鎖方向の引き戻しだけでなく、重力接線射影による支点直下(-X)方向への振り子加速が含まれること
+        val targetA = ChainPhysicsCalculator.resolvePlayerVelocity(hangingA, listOfNotNull(step.pullVectorA), defaultParams)!!
+        // 重力接線射影による支点直下(-X)方向への振り子加速が含まれること
         assertTrue(targetA.x < -0.05, "Hanging player should accelerate horizontally toward under anchor, was ${targetA.x}")
     }
 
     @Test
-    fun `pendulum swing preserves tangential inertia and swings across bottom without exploding`() {
-        val anchorPos = Vec3(0.0, 64.0, 0.0)
-        val anchorB = PlayerPhysicsState(anchorPos, Vec3.ZERO, isOnGround = true, isClimbing = false, isSneaking = true)
+    fun `holding W key while hanging for 200 ticks does not cause velocity runaway`() {
+        val anchorB = PlayerPhysicsState(Vec3(0.0, 64.0, 0.0), Vec3.ZERO, isOnGround = true, isClimbing = false, isSneaking = true)
+        var posA = Vec3(0.0, 55.0, 0.0)
+        var velA = Vec3.ZERO
 
-        // 支点の真下 (0, 55.8, 0) を右向き(+X)の接線速度 0.5/tick で通過する瞬間から60tickシミュレート
-        var posA = Vec3(0.0, 55.8, 0.0)
-        var velA = Vec3(0.5, 0.0, 0.0)
-        var maxPosX = 0.0
-
-        for (tick in 1..60) {
-            val stateA = PlayerPhysicsState(posA, velA, isOnGround = false, isClimbing = false, isSneaking = false)
+        for (tick in 1..200) {
+            // バニラの空中移動(W長押し相当: +X方向へ毎tick +0.025 の加速)を模擬
+            val inputVel = velA + Vec3(0.025, -0.05, 0.0)
+            val stateA = PlayerPhysicsState(posA, inputVel, isOnGround = false, isClimbing = false, isSneaking = false)
             val step = ChainPhysicsCalculator.calculateStep(stateA, anchorB, defaultParams)
-            val nextVel = step.targetVelocityA ?: Vec3(velA.x, velA.y - 0.075, velA.z)
-            assertTrue(nextVel.length() < 2.0, "Pendulum speed should stay bounded at tick $tick: $nextVel")
-            velA = nextVel
+            val resolved = ChainPhysicsCalculator.resolvePlayerVelocity(stateA, listOfNotNull(step.pullVectorA), defaultParams)
+            velA = resolved ?: inputVel
             posA += velA
-            if (posA.x > maxPosX) maxPosX = posA.x
-        }
 
-        // 減衰に殺されず +X 側へしっかり振り子スイングすること (2.0ブロック以上振れる)
-        assertTrue(maxPosX > 2.0, "Pendulum should swing significantly to +X side, reached maxPosX=$maxPosX")
+            assertTrue(
+                velA.length() < 1.0,
+                "Velocity should stay bounded and never run away while holding W at tick $tick: $velA"
+            )
+        }
+    }
+
+    @Test
+    fun `multiple links combine as net force without diluting strong pull or breaking tug of war`() {
+        val center = PlayerPhysicsState(Vec3(0.0, 64.0, 0.0), Vec3.ZERO, isOnGround = true, isClimbing = false, isSneaking = false)
+        val left = PlayerPhysicsState(Vec3(-10.0, 64.0, 0.0), Vec3.ZERO, isOnGround = true, isClimbing = false, isSneaking = false)
+        val right = PlayerPhysicsState(Vec3(10.0, 64.0, 0.0), Vec3.ZERO, isOnGround = true, isClimbing = false, isSneaking = false)
+
+        // 1. 対称な綱引き (左右等距離): 合力が相殺されて null (静止) になること
+        val stepLeft = ChainPhysicsCalculator.calculateStep(center, left, defaultParams)
+        val stepRight = ChainPhysicsCalculator.calculateStep(center, right, defaultParams)
+        val tugResult = ChainPhysicsCalculator.resolvePlayerVelocity(
+            center,
+            listOfNotNull(stepLeft.pullVectorA, stepRight.pullVectorA),
+            defaultParams
+        )
+        assertNull(tugResult, "Symmetric tug-of-war should cancel out")
+
+        // 2. 片方だけ強く張っている場合 (もう片方は緩い=null): 強い方の力が薄まらずそのまま適用されること
+        val slackRight = PlayerPhysicsState(Vec3(4.0, 64.0, 0.0), Vec3.ZERO, isOnGround = true, isClimbing = false, isSneaking = false)
+        val stepSlack = ChainPhysicsCalculator.calculateStep(center, slackRight, defaultParams)
+        val singlePull = ChainPhysicsCalculator.resolvePlayerVelocity(center, listOfNotNull(stepLeft.pullVectorA), defaultParams)!!
+        val combinedPull = ChainPhysicsCalculator.resolvePlayerVelocity(
+            center,
+            listOfNotNull(stepLeft.pullVectorA, stepSlack.pullVectorA),
+            defaultParams
+        )!!
+        assertEquals(singlePull.x, combinedPull.x, 1e-6, "Slack link must not dilute strong link's pull")
     }
 }
