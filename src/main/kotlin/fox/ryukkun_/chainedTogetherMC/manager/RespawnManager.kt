@@ -396,6 +396,7 @@ class RespawnManager(
     }
 
     private fun setSpectatorTargetSafely(player: Player, target: Player?) {
+        if (player.gameMode != GameMode.SPECTATOR) return
         val uuid = player.uniqueId
         internalSpectateChangeGuard.add(uuid)
         try {
