@@ -24,7 +24,7 @@ class PluginConfig(
     var maxDistance: Double = 8.0; private set
     var pullStrength: Double = 0.18; private set
     var damping: Double = 0.25; private set
-    var maxPullVelocity: Double = 1.6; private set
+    var maxPullVelocity: Double = 0.85; private set
     var groundWeight: Double = 1.0; private set
     var climbingWeight: Double = 1.5; private set
     var airWeight: Double = 0.35; private set
@@ -87,7 +87,7 @@ class PluginConfig(
         pullStrength = yaml.getDouble("physics.pull-strength", 0.18).coerceAtLeast(0.01)
         damping = yaml.getDouble("physics.damping", 0.25).coerceIn(0.0, 1.0)
 
-        val rawMaxVel = yaml.getDouble("physics.max-pull-velocity", 1.6)
+        val rawMaxVel = yaml.getDouble("physics.max-pull-velocity", 0.85)
         if (rawMaxVel !in 0.2..3.8) {
             warnings.add("physics.max-pull-velocity ($rawMaxVel) は安全範囲 (0.2〜3.8) 外のため補正されました。")
         }

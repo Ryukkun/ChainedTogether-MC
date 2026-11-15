@@ -59,7 +59,7 @@ data class PhysicsParameters(
     val maxDistance: Double = 8.0,
     val pullStrength: Double = 0.18,
     val damping: Double = 0.25,
-    val maxPullVelocity: Double = 1.6,
+    val maxPullVelocity: Double = 0.85,
     val groundWeight: Double = 1.0,
     val climbingWeight: Double = 1.5,
     val airWeight: Double = 0.35,
@@ -69,13 +69,14 @@ data class PhysicsParameters(
 
 /**
  * 1ペアに対する1tick分の物理計算結果。
+ * 介入が不要な場合（自由移動範囲内、またはすでに目標速度以上で相手へ近づいている場合）は targetVelocity が null になる。
  */
 data class PhysicsStepResult(
     val distance: Double,
     val tensionRatio: Double,
     val isTaut: Boolean,
-    val deltaVelocityA: Vec3,
-    val deltaVelocityB: Vec3,
+    val targetVelocityA: Vec3?,
+    val targetVelocityB: Vec3?,
     val isAHanging: Boolean,
     val isBHanging: Boolean
 )

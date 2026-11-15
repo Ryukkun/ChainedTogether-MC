@@ -57,8 +57,8 @@ class ChainPhysicsTask(
 
             val params = buildPhysicsParams(group)
 
-            // 複数リンクから同時に引っ張られる場合の合成速度加算マップ
-            val pendingVelocityDelta = HashMap<UUID, Vec3>()
+            // 複数リンクから同時に引っ張られる場合の目標速度リスト（平均化して多重加算を防ぐ）
+            val pendingTargetVelocities = HashMap<UUID, MutableList<Vec3>>()
             val hangingPlayers = HashSet<UUID>()
 
             for (link in links) {
@@ -83,18 +83,28 @@ class ChainPhysicsTask(
                 }
 
                 if (step.isTaut) {
-                    pendingVelocityDelta.merge(playerA.uniqueId, step.deltaVelocityA, Vec3::plus)
-                    pendingVelocityDelta.merge(playerB.uniqueId, step.deltaVelocityB, Vec3::plus)
+                    step.targetVelocityA?.let { target ->
+                        pendingTargetVelocities.getOrPut(playerA.uniqueId) { ArrayList(2) }.add(target)
+                    }
+                    step.targetVelocityB?.let { target ->
+                        pendingTargetVelocities.getOrPut(playerB.uniqueId) { ArrayList(2) }.add(target)
+                    }
                     if (step.isAHanging) hangingPlayers.add(playerA.uniqueId)
                     if (step.isBHanging) hangingPlayers.add(playerB.uniqueId)
                 }
             }
 
-            // 合成された速度ベクトルを上限クランプして各プレイヤー（または乗車中の乗り物）に適用
-            for ((uuid, rawDelta) in pendingVelocityDelta) {
+            // 目標速度を各プレイヤー（または乗車中の乗り物）に適用
+            for ((uuid, targets) in pendingTargetVelocities) {
                 val player = Bukkit.getPlayer(uuid) ?: continue
-                val delta = rawDelta.clampLength(params.maxPullVelocity)
-                applyVelocityDelta(player, delta)
+                val averaged = if (targets.size == 1) {
+                    targets[0]
+                } else {
+                    var sum = Vec3.ZERO
+                    for (t in targets) sum += t
+                    sum * (1.0 / targets.size.toDouble())
+                }
+                applyTargetVelocity(player, averaged)
 
                 if (config.reduceFallDistanceWhileHanging && uuid in hangingPlayers) {
                     // 鎖で宙吊りになっている間は落下ダメージ蓄積と飛行キック判定を緩和
@@ -176,31 +186,14 @@ class ChainPhysicsTask(
         )
     }
 
-    private fun applyVelocityDelta(player: Player, delta: Vec3) {
-        if (delta.lengthSquared() < 1e-8) return
-        val inVehicle = config.pullVehicles && player.isInsideVehicle
-        val targetEntity: Entity = if (inVehicle) {
+    private fun applyTargetVelocity(player: Player, targetVelocity: Vec3) {
+        val targetEntity: Entity = if (config.pullVehicles && player.isInsideVehicle) {
             player.vehicle ?: player
         } else {
             player
         }
-
-        // プレイヤーはクライアント主導移動のため、player.velocity ではなく位置差分から求めた実速度（落下速度等）をベースにする
-        val baseVel = if (inVehicle) {
-            val v = targetEntity.velocity
-            Vec3(v.x, v.y, v.z)
-        } else {
-            val v = currentTrueVelocities[player.uniqueId] ?: run {
-                val sv = targetEntity.velocity
-                Vec3(sv.x, sv.y, sv.z)
-            }
-            @Suppress("DEPRECATION")
-            if (targetEntity.isOnGround && v.y < 0.0) Vec3(v.x, 0.0, v.z) else v
-        }
-
-        val next = (baseVel + delta)
-            .clampLength(3.5) // Paper の Velocity component 上限(4.0)に対する絶対安全マージン
-        targetEntity.velocity = Vector(next.x, next.y, next.z)
+        val safe = targetVelocity.clampLength(3.5) // Paper の Velocity component 上限(4.0)に対する絶対安全マージン
+        targetEntity.velocity = Vector(safe.x, safe.y, safe.z)
     }
 
     private fun updatePlayerMaxTension(

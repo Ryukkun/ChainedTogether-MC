@@ -1,15 +1,20 @@
 package fox.ryukkun_.chainedTogetherMC.physics
 
-import kotlin.math.max
+import kotlin.math.min
 
 /**
- * 2人のプレイヤー間の鎖の張力・速度加算ベクトルを計算する純粋ロジック。
+ * PBD 鎖軸速度射影法（Velocity Projection）を用いた物理演算ロジック。
+ * 前tickの速度に力を加算するのではなく、「鎖方向の目標引き戻し速度」へ射影し、
+ * 鎖に垂直な成分（落下速度や振り子運動）をそのまま保存することで、暴走を防ぎつつ自然な落下を実現する。
  */
 object ChainPhysicsCalculator {
 
+    private const val GRAVITY_COMPENSATION_PER_TICK = -0.05
+    private const val PERP_HORIZONTAL_DAMPING = 0.65
+    private const val PAPER_SAFE_MAX_SPEED = 3.5
+
     /**
      * プレイヤーの接地・ハシゴ・スニーク状態から「踏ん張り重み」を計算する。
-     * 重みが大きいほど引っ張られにくい。
      */
     fun computeWeight(state: PlayerPhysicsState, params: PhysicsParameters): Double {
         var base = when {
@@ -24,7 +29,7 @@ object ChainPhysicsCalculator {
     }
 
     /**
-     * 2人のプレイヤーの状態から、今tickで加算すべき速度ベクトルを計算する。
+     * 2人のプレイヤーの状態から、今tickで適用すべき目標速度ベクトル（不要なら null）を計算する。
      */
     fun calculateStep(
         stateA: PlayerPhysicsState,
@@ -36,30 +41,23 @@ object ChainPhysicsCalculator {
         val maxDist = params.maxDistance.coerceAtLeast(0.5)
         val tensionRatio = if (distance.isFinite()) distance / maxDist else 0.0
 
-        // 自由移動範囲内、または同座標(ゼロ距離)の場合は力を加えない
+        // 自由移動範囲内、または同座標(ゼロ距離)の場合は介入しない
         if (!distance.isFinite() || distance <= maxDist || distance < 1e-5) {
             return PhysicsStepResult(
                 distance = if (distance.isFinite()) distance else 0.0,
                 tensionRatio = tensionRatio,
                 isTaut = false,
-                deltaVelocityA = Vec3.ZERO,
-                deltaVelocityB = Vec3.ZERO,
+                targetVelocityA = null,
+                targetVelocityB = null,
                 isAHanging = false,
                 isBHanging = false
             )
         }
 
         val dirAB = diffAB.normalizedOrZero()
+        val dirBA = dirAB * -1.0
         val excess = distance - maxDist
 
-        // 離れる方向の相対速度成分 (vB - vA) ・ dirAB
-        val relVelocityAlongChain = (stateB.velocity - stateA.velocity).dot(dirAB)
-        val separatingSpeed = max(0.0, relVelocityAlongChain)
-
-        // Spring-Damper による合成張力スカラー
-        val totalForce = (excess * params.pullStrength) + (separatingSpeed * params.damping)
-
-        // 重みの逆比で引き寄せ量を配分（重い側ほど動かされにくい）
         val weightA = computeWeight(stateA, params)
         val weightB = computeWeight(stateB, params)
         val totalWeight = weightA + weightB
@@ -67,37 +65,60 @@ object ChainPhysicsCalculator {
         val shareA = weightB / totalWeight
         val shareB = weightA / totalWeight
 
-        var deltaA = dirAB * (totalForce * shareA)
-        var deltaB = dirAB * (-totalForce * shareB)
+        // 超過距離に比例した「目標引き戻し速さ」（前tickに加算しないため絶対に発散しない）
+        val basePullSpeed = excess * params.pullStrength
+        val desiredSpeedA = min(params.maxPullVelocity, basePullSpeed * shareA)
+        val desiredSpeedB = min(params.maxPullVelocity, basePullSpeed * shareB)
 
-        // 宙吊り判定と落下ブレーキ補助：
-        // 片方が地面/ハシゴに踏ん張っており、もう片方がそれより下で空中にぶら下がっている場合
         val isAHanging = !stateA.isAnchoredSurface && stateB.isAnchoredSurface &&
             (stateB.position.y - stateA.position.y) > 1.0
         val isBHanging = !stateB.isAnchoredSurface && stateA.isAnchoredSurface &&
             (stateA.position.y - stateB.position.y) > 1.0
 
-        if (isAHanging && stateA.velocity.y < 0.0) {
-            // 落下中の下向き速度を打ち消す方向の補助を加える
-            val cancelDownward = (-stateA.velocity.y * 0.65).coerceAtMost(0.45)
-            deltaA = Vec3(deltaA.x, deltaA.y + cancelDownward, deltaA.z)
-        }
-        if (isBHanging && stateB.velocity.y < 0.0) {
-            val cancelDownward = (-stateB.velocity.y * 0.65).coerceAtMost(0.45)
-            deltaB = Vec3(deltaB.x, deltaB.y + cancelDownward, deltaB.z)
-        }
-
-        val clampedA = deltaA.clampLength(params.maxPullVelocity)
-        val clampedB = deltaB.clampLength(params.maxPullVelocity)
+        val targetA = projectEndpointVelocity(stateA, dirAB, desiredSpeedA)
+        val targetB = projectEndpointVelocity(stateB, dirBA, desiredSpeedB)
 
         return PhysicsStepResult(
             distance = distance,
             tensionRatio = tensionRatio,
             isTaut = true,
-            deltaVelocityA = clampedA,
-            deltaVelocityB = clampedB,
+            targetVelocityA = targetA,
+            targetVelocityB = targetB,
             isAHanging = isAHanging,
             isBHanging = isBHanging
         )
+    }
+
+    private fun projectEndpointVelocity(
+        state: PlayerPhysicsState,
+        dirTowardOther: Vec3,
+        desiredPullSpeed: Double
+    ): Vec3? {
+        if (desiredPullSpeed <= 1e-4) return null
+
+        val vParallel = state.velocity.dot(dirTowardOther)
+        // すでに目標速度以上で相手に向かって近づいている場合は介入せずスキップ（オーバーシュート・暴走防止）
+        if (vParallel >= desiredPullSpeed - 1e-4) {
+            return null
+        }
+
+        // 鎖と垂直な速度成分（横引っ張り時の落下速度Yや振り子成分）を抽出して保持
+        val vPerp = state.velocity - (dirTowardOther * vParallel)
+        val dampedPerpX = vPerp.x * PERP_HORIZONTAL_DAMPING
+        val dampedPerpZ = vPerp.z * PERP_HORIZONTAL_DAMPING
+        var perpY = if (state.isOnGround && vPerp.y < 0.0) 0.0 else vPerp.y
+
+        // 空中で setVelocity するとクライアント側で1tick分の重力が抜けるため、重力補償を加えて自然な落下を保つ
+        if (!state.isAnchoredSurface) {
+            perpY += GRAVITY_COMPENSATION_PER_TICK
+        }
+
+        val pullVec = dirTowardOther * desiredPullSpeed
+        val combined = Vec3(
+            pullVec.x + dampedPerpX,
+            pullVec.y + perpY,
+            pullVec.z + dampedPerpZ
+        )
+        return combined.clampLength(PAPER_SAFE_MAX_SPEED)
     }
 }
