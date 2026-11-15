@@ -13,6 +13,8 @@ import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
 import org.bukkit.event.entity.PlayerDeathEvent
 import org.bukkit.event.player.PlayerChangedWorldEvent
+import org.bukkit.event.player.PlayerInteractEvent
+import org.bukkit.event.player.PlayerMoveEvent
 import org.bukkit.event.player.PlayerQuitEvent
 import org.bukkit.event.player.PlayerRespawnEvent
 import org.bukkit.event.player.PlayerTeleportEvent
@@ -77,6 +79,25 @@ class PlayerLifecycleListener(
                     Messages.parseRaw("<red>復活待機中（残り <bold>${sec}秒</bold>）は他の場所へ移動できません</red>")
                 )
             }
+        }
+    }
+
+    /**
+     * 全員死亡による暗転待機中は、その場からの移動・ブロック操作を無効化する。
+     */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    fun onPlayerMoveWhileDarkWait(event: PlayerMoveEvent) {
+        if (!event.hasChangedPosition()) return
+        if (event.player.uniqueId in respawnManager.worldTransferGuard) return
+        if (respawnManager.shouldFreezeInDarkness(event.player.uniqueId)) {
+            event.isCancelled = true
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    fun onPlayerInteractWhileWaiting(event: PlayerInteractEvent) {
+        if (respawnManager.isWaitingForRespawn(event.player.uniqueId)) {
+            event.isCancelled = true
         }
     }
 

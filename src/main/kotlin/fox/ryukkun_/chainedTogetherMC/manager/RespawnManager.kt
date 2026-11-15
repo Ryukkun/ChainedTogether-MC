@@ -10,6 +10,8 @@ import org.bukkit.GameMode
 import org.bukkit.Location
 import org.bukkit.entity.Player
 import org.bukkit.plugin.Plugin
+import org.bukkit.potion.PotionEffect
+import org.bukkit.potion.PotionEffectType
 import org.bukkit.util.Vector
 import java.time.Duration
 import java.util.UUID
@@ -29,7 +31,8 @@ class RespawnManager(
         val previousGameMode: GameMode,
         var remainingTicks: Int,
         val deathWorldUid: UUID,
-        var currentSpectateTargetUuid: UUID? = null
+        var currentSpectateTargetUuid: UUID? = null,
+        var attachDelayTicks: Int = 2
     )
 
     private val waitingSessions: MutableMap<UUID, RespawnWaitSession> = HashMap()
@@ -41,6 +44,11 @@ class RespawnManager(
     val worldTransferGuard: MutableSet<UUID> = HashSet()
 
     fun isWaitingForRespawn(uuid: UUID): Boolean = waitingSessions.containsKey(uuid)
+
+    fun shouldFreezeInDarkness(uuid: UUID): Boolean {
+        val session = waitingSessions[uuid] ?: return false
+        return session.currentSpectateTargetUuid == null
+    }
 
     fun getRemainingRespawnSeconds(uuid: UUID): Int {
         val session = waitingSessions[uuid] ?: return 0
@@ -126,10 +134,10 @@ class RespawnManager(
         val aliveTeammate = findAliveTeammate(group, player.uniqueId, player.world.uid)
         val initialSpectateLoc = aliveTeammate?.location ?: player.location
 
-        // リスポーン処理完了の 1 tick 後にスペクテイターモードへ移行し、生存メンバーがいれば視点に強制憑依
+        // リスポーン処理完了の 1 tick 後に待機モードへ移行（生存者がいれば SPECTATOR、いなければ ADVENTURE 暗転）
         Bukkit.getScheduler().runTask(plugin, Runnable {
             if (!player.isOnline || !waitingSessions.containsKey(player.uniqueId)) return@Runnable
-            player.gameMode = GameMode.SPECTATOR
+            session.attachDelayTicks = 2
             player.fallDistance = 0f
             updateSpectatorAttachment(player, group, session)
         })
@@ -170,11 +178,6 @@ class RespawnManager(
                 continue
             }
 
-            // 待機中は常に SPECTATOR モードを維持
-            if (player.gameMode != GameMode.SPECTATOR) {
-                player.gameMode = GameMode.SPECTATOR
-            }
-
             updateSpectatorAttachment(player, group, session)
 
             // 1秒ごとにカウントダウン表示
@@ -184,7 +187,7 @@ class RespawnManager(
                 val subText = if (targetName != null) {
                     "<gray><white>$targetName</white> の視点を観戦中</gray>"
                 } else {
-                    "<yellow>生存メンバーなし（自由移動可能）</yellow>"
+                    "<yellow>生存メンバーなし（暗転待機中）</yellow>"
                 }
                 player.showTitle(
                     Title.title(
@@ -198,36 +201,69 @@ class RespawnManager(
     }
 
     /**
-     * 生存メンバーの有無に応じて、スペクテイター視点の強制憑依(ride)または自由移動を切り替える。
+     * 生存メンバーの有無に応じて、SPECTATOR 強制憑依(ride) または ADVENTURE 暗転待機を切り替える。
+     * 憑依が完了するまで毎ティック再試行し、TP/モード切替直後の2tickは暗転で地下透視を防ぐ。
      */
     fun updateSpectatorAttachment(player: Player, group: ChainGroup, session: RespawnWaitSession) {
-        if (player.gameMode != GameMode.SPECTATOR) return
-
         // 現在の憑依先がまだ生存しているか確認し、いなければ別の生存メンバーを探す
         val currentTarget = session.currentSpectateTargetUuid?.let { Bukkit.getPlayer(it) }
             ?.takeIf { isPlayerAliveAndActive(it) && group.contains(it.uniqueId) }
             ?: findAliveTeammate(group, player.uniqueId, player.world.uid)
 
         if (currentTarget != null) {
+            val targetChanged = session.currentSpectateTargetUuid != currentTarget.uniqueId
             session.currentSpectateTargetUuid = currentTarget.uniqueId
 
-            // 別ワールドまたは距離が離れている場合は、まず憑依先の座標へ移動させてエンティティを読み込ませる
-            if (player.world.uid != currentTarget.world.uid ||
-                player.location.distanceSquared(currentTarget.location) > 1024.0
-            ) {
-                safeTeleport(player, currentTarget.location)
+            if (player.gameMode != GameMode.SPECTATOR) {
+                player.gameMode = GameMode.SPECTATOR
+                session.attachDelayTicks = 2
             }
 
-            if (player.spectatorTarget?.uniqueId != currentTarget.uniqueId) {
-                setSpectatorTargetSafely(player, currentTarget)
+            // 別ワールドまたは距離が離れている場合は、まず憑依先の座標へ移動させてエンティティを読み込ませる
+            if (targetChanged ||
+                player.world.uid != currentTarget.world.uid ||
+                player.location.distanceSquared(currentTarget.location) > 256.0
+            ) {
+                safeTeleport(player, currentTarget.location)
+                session.attachDelayTicks = 2
             }
+
+            // TP/モード切替直後の数ティックはクライアントへ対象エンティティが同期されるまで待ち、暗転で透視を防ぐ
+            if (session.attachDelayTicks > 0) {
+                session.attachDelayTicks--
+                applyBlindness(player, 25)
+                return
+            }
+
+            // 乗り移りが完了するまで毎ティック強制設定する
+            if (player.spectatorTarget?.uniqueId != currentTarget.uniqueId) {
+                applyBlindness(player, 25)
+                setSpectatorTargetSafely(player, currentTarget)
+            } else {
+                player.removePotionEffect(PotionEffectType.BLINDNESS)
+            }
+            player.removePotionEffect(PotionEffectType.INVISIBILITY)
         } else {
-            // チームメンバーが誰も生きていない場合は自由に動けるようにする
+            // チームメンバーが誰も生きていない場合は SPECTATOR にせず ADVENTURE + 暗転固定にして地下透視を防止
             session.currentSpectateTargetUuid = null
             if (player.spectatorTarget != null) {
                 setSpectatorTargetSafely(player, null)
             }
+            if (player.gameMode != GameMode.ADVENTURE) {
+                player.gameMode = GameMode.ADVENTURE
+            }
+            player.isCollidable = false
+            player.allowFlight = true
+            player.isFlying = true
+            player.velocity = Vector(0.0, 0.0, 0.0)
+            player.fallDistance = 0f
+            applyBlindness(player, 40)
+            player.addPotionEffect(PotionEffect(PotionEffectType.INVISIBILITY, 40, 0, false, false, false))
         }
+    }
+
+    private fun applyBlindness(player: Player, durationTicks: Int) {
+        player.addPotionEffect(PotionEffect(PotionEffectType.BLINDNESS, durationTicks, 1, false, false, false))
     }
 
     /**
@@ -346,7 +382,14 @@ class RespawnManager(
 
     private fun restorePlayerStateFromSpectator(player: Player, session: RespawnWaitSession) {
         setSpectatorTargetSafely(player, null)
+        player.removePotionEffect(PotionEffectType.BLINDNESS)
+        player.removePotionEffect(PotionEffectType.INVISIBILITY)
+        player.isCollidable = true
         player.gameMode = session.previousGameMode
+        if (session.previousGameMode != GameMode.CREATIVE && session.previousGameMode != GameMode.SPECTATOR) {
+            player.isFlying = false
+            player.allowFlight = false
+        }
         player.fallDistance = 0f
         player.fireTicks = 0
         player.velocity = Vector(0.0, 0.0, 0.0)
