@@ -1,0 +1,6 @@
+name: ChainedTogether-MC
+version: '${version}'
+
+main: fox.ryukkun_.chainedTogetherMC.ChainedTogetherMC
+api-version: '26.3'
+load: POSTWORLD
