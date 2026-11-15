@@ -8,8 +8,10 @@ import org.bukkit.Bukkit
 import org.bukkit.Chunk
 import org.bukkit.Color
 import org.bukkit.Location
+import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.World
+import org.bukkit.block.data.BlockData
 import org.bukkit.entity.BlockDisplay
 import org.bukkit.entity.Entity
 import org.bukkit.persistence.PersistentDataType
@@ -26,15 +28,47 @@ class ChainVisualManager(
     private val config: PluginConfig,
     private val groupManager: GroupManager
 ) {
+    private data class CachedLinkVisualState(
+        val worldUid: UUID,
+        val startPos: Vec3,
+        val endPos: Vec3,
+        val glowRgb: Int,
+        val blockMaterial: Material,
+        val interpolationDuration: Int,
+        val maxDistance: Double,
+        val maxSag: Double,
+        val thickness: Double,
+        val maxSegments: Int
+    )
+
     val pdcKey: NamespacedKey = NamespacedKey(plugin, "chain_display")
 
     /** LinkPair -> 現在そのペアの鎖を描画している BlockDisplay リスト */
     private val displayPools: MutableMap<LinkPair, MutableList<BlockDisplay>> = HashMap()
 
+    /** LinkPair -> 前回描画時の状態キャッシュ（静止時のスキップ判定用） */
+    private val lastLinkStates: MutableMap<LinkPair, CachedLinkVisualState> = HashMap()
+
     /** 現在管理下にある有効な BlockDisplay の UUID セット（孤立判定用） */
     private val managedEntityIds: MutableSet<UUID> = HashSet()
 
+    private var cachedMaterial: Material? = null
+    private var cachedBlockData: BlockData? = null
+    private val identityRightRot = Quaternionf()
+
     private var tickCounter: Long = 0L
+
+    private fun getOrCreateBlockData(): BlockData {
+        val mat = config.blockMaterial
+        val existing = cachedBlockData
+        if (existing != null && cachedMaterial == mat) {
+            return existing
+        }
+        val created = mat.createBlockData()
+        cachedMaterial = mat
+        cachedBlockData = created
+        return created
+    }
 
     /**
      * 毎ティック物理タスクから呼び出され、アクティブな鎖の表示を更新する。
@@ -56,8 +90,8 @@ class ChainVisualManager(
             return
         }
 
-        val blockData = config.blockMaterial.createBlockData()
-        val identityRightRot = Quaternionf()
+        val blockData = getOrCreateBlockData()
+        val reusableLoc = Location(null, 0.0, 0.0, 0.0, 0f, 0f)
 
         for ((link, tensionRatio) in activeLinkTensions) {
             val playerA = Bukkit.getPlayer(link.first)
@@ -75,6 +109,31 @@ class ChainVisualManager(
 
             val startPos = getChainAnchor(playerA)
             val endPos = getChainAnchor(playerB)
+
+            val glowColor = when {
+                config.tensionGlowEnabled && tensionRatio >= 1.0 -> Color.fromRGB(255, 50, 50)
+                config.tensionGlowEnabled && tensionRatio >= config.tensionWarningRatio -> Color.fromRGB(255, 170, 40)
+                else -> Color.fromRGB(155, 155, 155)
+            }
+            val glowRgb = glowColor.asRGB()
+
+            val existingPool = displayPools[link]
+            val prevState = lastLinkStates[link]
+            if (existingPool != null && existingPool.isNotEmpty() && prevState != null &&
+                prevState.worldUid == world.uid &&
+                prevState.glowRgb == glowRgb &&
+                prevState.blockMaterial == config.blockMaterial &&
+                prevState.interpolationDuration == config.interpolationDuration &&
+                prevState.maxDistance == maxDist &&
+                prevState.maxSag == config.maxSag &&
+                prevState.thickness == config.visualThickness &&
+                prevState.maxSegments == config.maxSegmentsPerLink &&
+                (startPos - prevState.startPos).lengthSquared() < 1e-4 &&
+                (endPos - prevState.endPos).lengthSquared() < 1e-4 &&
+                existingPool[0].isValid
+            ) {
+                continue
+            }
 
             val segments = ChainCurveCalculator.computeSegments(
                 start = startPos,
@@ -106,8 +165,11 @@ class ChainVisualManager(
             // 足りない分をスポーン
             while (pool.size < segments.size) {
                 val origin = segments[pool.size].origin
-                val spawnLoc = Location(world, origin.x, origin.y, origin.z, 0f, 0f)
-                val display = world.spawn(spawnLoc, BlockDisplay::class.java) { bd ->
+                reusableLoc.world = world
+                reusableLoc.x = origin.x
+                reusableLoc.y = origin.y
+                reusableLoc.z = origin.z
+                val display = world.spawn(reusableLoc, BlockDisplay::class.java) { bd ->
                     bd.isPersistent = false
                     bd.persistentDataContainer.set(pdcKey, PersistentDataType.BYTE, 1.toByte())
                     bd.block = blockData
@@ -115,6 +177,9 @@ class ChainVisualManager(
                     bd.shadowStrength = 0f
                     bd.teleportDuration = config.interpolationDuration
                     bd.interpolationDuration = config.interpolationDuration
+                    bd.interpolationDelay = 0
+                    bd.isGlowing = true
+                    bd.glowColorOverride = glowColor
                 }
                 managedEntityIds.add(display.uniqueId)
                 pool.add(display)
@@ -127,13 +192,8 @@ class ChainVisualManager(
                 removed.remove()
             }
 
-            val glowColor = when {
-                config.tensionGlowEnabled && tensionRatio >= 1.0 -> Color.fromRGB(255, 50, 50)
-                config.tensionGlowEnabled && tensionRatio >= config.tensionWarningRatio -> Color.fromRGB(255, 170, 40)
-                else -> Color.fromRGB(255, 255, 255)
-            }
-
-            // 各セグメントの座標と Transformation を更新
+            // 各セグメントの座標と Transformation を更新（変化したプロパティのみ更新）
+            reusableLoc.world = world
             for (i in segments.indices) {
                 val seg = segments[i]
                 val display = pool[i]
@@ -141,11 +201,20 @@ class ChainVisualManager(
                 if (display.block.material != config.blockMaterial) {
                     display.block = blockData
                 }
-                display.teleportDuration = config.interpolationDuration
-                display.interpolationDuration = config.interpolationDuration
-                display.interpolationDelay = 0
+                if (display.teleportDuration != config.interpolationDuration) {
+                    display.teleportDuration = config.interpolationDuration
+                }
+                if (display.interpolationDuration != config.interpolationDuration) {
+                    display.interpolationDuration = config.interpolationDuration
+                }
+                if (display.interpolationDelay != 0) {
+                    display.interpolationDelay = 0
+                }
 
-                display.teleport(Location(world, seg.origin.x, seg.origin.y, seg.origin.z, 0f, 0f))
+                reusableLoc.x = seg.origin.x
+                reusableLoc.y = seg.origin.y
+                reusableLoc.z = seg.origin.z
+                display.teleport(reusableLoc)
                 display.transformation = Transformation(
                     seg.translation,
                     seg.leftRotation,
@@ -153,9 +222,26 @@ class ChainVisualManager(
                     identityRightRot
                 )
 
-                display.isGlowing = true
-                display.glowColorOverride = glowColor
+                if (!display.isGlowing) {
+                    display.isGlowing = true
+                }
+                if (display.glowColorOverride != glowColor) {
+                    display.glowColorOverride = glowColor
+                }
             }
+
+            lastLinkStates[link] = CachedLinkVisualState(
+                worldUid = world.uid,
+                startPos = startPos,
+                endPos = endPos,
+                glowRgb = glowRgb,
+                blockMaterial = config.blockMaterial,
+                interpolationDuration = config.interpolationDuration,
+                maxDistance = maxDist,
+                maxSag = config.maxSag,
+                thickness = config.visualThickness,
+                maxSegments = config.maxSegmentsPerLink
+            )
         }
     }
 
@@ -173,6 +259,7 @@ class ChainVisualManager(
      * 特定リンクペアの鎖表示を削除する。
      */
     fun removeLinkPool(link: LinkPair) {
+        lastLinkStates.remove(link)
         val pool = displayPools.remove(link) ?: return
         for (entity in pool) {
             managedEntityIds.remove(entity.uniqueId)
@@ -194,6 +281,7 @@ class ChainVisualManager(
             }
         }
         displayPools.clear()
+        lastLinkStates.clear()
         managedEntityIds.clear()
     }
 

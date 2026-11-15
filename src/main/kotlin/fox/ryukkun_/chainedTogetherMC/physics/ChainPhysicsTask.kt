@@ -1,15 +1,17 @@
 package fox.ryukkun_.chainedTogetherMC.physics
 
-import fox.ryukkun_.chainedTogetherMC.config.Messages
 import fox.ryukkun_.chainedTogetherMC.config.PluginConfig
 import fox.ryukkun_.chainedTogetherMC.manager.GroupManager
 import fox.ryukkun_.chainedTogetherMC.model.ChainGroup
 import fox.ryukkun_.chainedTogetherMC.model.LinkPair
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.format.NamedTextColor
 import org.bukkit.Bukkit
 import org.bukkit.GameMode
 import org.bukkit.entity.Entity
 import org.bukkit.entity.Player
 import org.bukkit.util.Vector
+import java.util.LinkedHashMap
 import java.util.UUID
 import kotlin.math.roundToInt
 
@@ -22,11 +24,24 @@ class ChainPhysicsTask(
     private val onVisualUpdate: (Map<LinkPair, Double>) -> Unit = {}
 ) : Runnable {
 
+    private data class LastActionBarState(
+        val cacheKey: Long,
+        val sentTick: Long
+    )
+
     private var tickCounter: Long = 0L
 
     /** クライアント主導移動のプレイヤーの実速度（落下速度含む）を算出するための前tick座標キャッシュ */
     private val lastPositions: MutableMap<UUID, Pair<UUID, Vec3>> = HashMap()
     private val currentTrueVelocities: MutableMap<UUID, Vec3> = HashMap()
+
+    /** ActionBar の送信状態キャッシュ（同値再送スキップ用） */
+    private val lastActionBars: MutableMap<UUID, LastActionBarState> = HashMap()
+
+    /** (colorBucket, filledBars, distTenths, maxDistTenths) -> 合成済み Component LRUキャッシュ */
+    private val actionBarComponentCache = object : LinkedHashMap<Long, Component>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Component>): Boolean = size > 256
+    }
 
     override fun run() {
         tickCounter++
@@ -34,23 +49,28 @@ class ChainPhysicsTask(
         val activeLinkTensions = HashMap<LinkPair, Double>()
         val playerMaxTension = HashMap<UUID, Pair<Double, Double>>() // UUID -> (distance, maxDistance)
 
-        // 全グループメンバーの実速度 (prevPos -> currentPos) を更新し、オフライン分を掃除
+        val groups = groupManager.getAllGroups()
+
+        // 全グループメンバーを1回だけ取得して実速度を更新し、オフライン分を掃除
         val activeMemberUuids = HashSet<UUID>()
-        for (group in groupManager.getAllGroups()) {
+        val onlinePlayers = HashMap<UUID, Player>()
+        for (group in groups) {
             for (uuid in group.members) {
                 activeMemberUuids.add(uuid)
                 val p = Bukkit.getPlayer(uuid) ?: continue
                 if (p.isOnline) {
+                    onlinePlayers[uuid] = p
                     updateTrueVelocity(p)
                 }
             }
         }
         lastPositions.keys.retainAll(activeMemberUuids)
         currentTrueVelocities.keys.retainAll(activeMemberUuids)
+        lastActionBars.keys.retainAll(activeMemberUuids)
 
-        for (group in groupManager.getAllGroups()) {
+        for (group in groups) {
             val links = group.computeActiveLinks { uuid ->
-                val p = Bukkit.getPlayer(uuid)
+                val p = onlinePlayers[uuid]
                 p != null && isPlayerEligibleForChain(p)
             }
             if (links.isEmpty()) continue
@@ -62,8 +82,8 @@ class ChainPhysicsTask(
             val hangingPlayers = HashSet<UUID>()
 
             for (link in links) {
-                val playerA = Bukkit.getPlayer(link.first) ?: continue
-                val playerB = Bukkit.getPlayer(link.second) ?: continue
+                val playerA = onlinePlayers[link.first] ?: continue
+                val playerB = onlinePlayers[link.second] ?: continue
                 if (playerA.world.uid != playerB.world.uid) continue
 
                 val stateA = captureState(playerA)
@@ -96,7 +116,7 @@ class ChainPhysicsTask(
 
             // 目標速度を各プレイヤー（または乗車中の乗り物）に適用
             for ((uuid, targets) in pendingTargetVelocities) {
-                val player = Bukkit.getPlayer(uuid) ?: continue
+                val player = onlinePlayers[uuid] ?: continue
                 val averaged = if (targets.size == 1) {
                     targets[0]
                 } else {
@@ -116,9 +136,9 @@ class ChainPhysicsTask(
         // 視覚表現マネージャーへ現在の有効リンクと張力率を通知
         onVisualUpdate(activeLinkTensions)
 
-        // ActionBar 張力ゲージの更新（負荷軽減のため 2 ticks ごとに送信）
+        // ActionBar 張力ゲージの更新（2 ticks ごとに差分チェックし、キャッシュ済み Component を送信）
         if (config.actionbarEnabled && tickCounter % 2L == 0L) {
-            sendTensionActionBars(playerMaxTension)
+            sendTensionActionBars(playerMaxTension, onlinePlayers)
         }
     }
 
@@ -208,26 +228,87 @@ class ChainPhysicsTask(
         }
     }
 
-    private fun sendTensionActionBars(playerMaxTension: Map<UUID, Pair<Double, Double>>) {
+    private fun sendTensionActionBars(
+        playerMaxTension: Map<UUID, Pair<Double, Double>>,
+        onlinePlayers: Map<UUID, Player>
+    ) {
         for ((uuid, pair) in playerMaxTension) {
             val (distance, maxDistance) = pair
             val ratio = (distance / maxDistance).coerceAtLeast(0.0)
             // 鎖がある程度張っている時（60%以上）のみActionBarを表示して邪魔にならないようにする
             if (ratio < 0.60) continue
 
-            val player = Bukkit.getPlayer(uuid) ?: continue
+            val player = onlinePlayers[uuid] ?: continue
             val filledBars = (ratio.coerceIn(0.0, 1.0) * 10.0).roundToInt()
-            val emptyBars = 10 - filledBars
-            val colorTag = when {
-                ratio >= 1.0 -> "red"
-                ratio >= config.tensionWarningRatio -> "gold"
-                else -> "yellow"
+            val colorBucket = when {
+                ratio >= 1.0 -> COLOR_RED
+                ratio >= config.tensionWarningRatio -> COLOR_GOLD
+                else -> COLOR_YELLOW
             }
-            val barStr = "■".repeat(filledBars) + "<dark_gray>" + "□".repeat(emptyBars) + "</dark_gray>"
-            val distStr = String.format("%.1f / %.1fm", distance, maxDistance)
-            player.sendActionBar(
-                Messages.parseRaw("<gray>鎖の張力:</gray> <$colorTag>[$barStr] $distStr</$colorTag>")
-            )
+            val distTenths = (distance * 10.0).roundToInt().coerceIn(0, 0xFFFFF)
+            val maxDistTenths = (maxDistance * 10.0).roundToInt().coerceIn(0, 0xFFFFF)
+
+            val cacheKey = (colorBucket.toLong() shl 48) or
+                (filledBars.toLong() shl 40) or
+                (distTenths.toLong() shl 20) or
+                maxDistTenths.toLong()
+
+            val prev = lastActionBars[uuid]
+            if (prev != null && prev.cacheKey == cacheKey && (tickCounter - prev.sentTick) < ACTIONBAR_REFRESH_INTERVAL_TICKS) {
+                continue
+            }
+
+            val component = actionBarComponentCache.getOrPut(cacheKey) {
+                buildActionBarComponent(colorBucket, filledBars, distTenths, maxDistTenths)
+            }
+            player.sendActionBar(component)
+            lastActionBars[uuid] = LastActionBarState(cacheKey, tickCounter)
+        }
+    }
+
+    private fun buildActionBarComponent(
+        colorBucket: Int,
+        filledBars: Int,
+        distTenths: Int,
+        maxDistTenths: Int
+    ): Component {
+        val color = BUCKET_COLORS[colorBucket]
+        val gaugeComponent = GAUGE_COMPONENTS[colorBucket][filledBars]
+        val distText = " ${distTenths / 10}.${distTenths % 10} / ${maxDistTenths / 10}.${maxDistTenths % 10}m"
+        return Component.text()
+            .append(ACTIONBAR_PREFIX)
+            .append(gaugeComponent)
+            .append(Component.text(distText, color))
+            .build()
+    }
+
+    companion object {
+        private const val COLOR_YELLOW = 0
+        private const val COLOR_GOLD = 1
+        private const val COLOR_RED = 2
+        private const val ACTIONBAR_REFRESH_INTERVAL_TICKS = 25L
+
+        private val BUCKET_COLORS = arrayOf(
+            NamedTextColor.YELLOW,
+            NamedTextColor.GOLD,
+            NamedTextColor.RED
+        )
+
+        private val ACTIONBAR_PREFIX: Component = Component.text("鎖の張力: ", NamedTextColor.GRAY)
+
+        /** [colorBucket][filledBars] の全33通りを起動時に事前生成 */
+        private val GAUGE_COMPONENTS: Array<Array<Component>> = Array(3) { bucket ->
+            val color = BUCKET_COLORS[bucket]
+            Array(11) { filled ->
+                val empty = 10 - filled
+                Component.text()
+                    .color(color)
+                    .append(Component.text("["))
+                    .append(Component.text("■".repeat(filled)))
+                    .append(Component.text("□".repeat(empty), NamedTextColor.DARK_GRAY))
+                    .append(Component.text("]"))
+                    .build()
+            }
         }
     }
 }

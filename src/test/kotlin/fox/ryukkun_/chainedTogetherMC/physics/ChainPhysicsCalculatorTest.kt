@@ -157,4 +157,52 @@ class ChainPhysicsCalculatorTest {
         assertEquals(defaultParams.maxPullVelocity, step.targetVelocityA!!.length(), 1e-6)
         assertEquals(defaultParams.maxPullVelocity, step.targetVelocityB!!.length(), 1e-6)
     }
+
+    @Test
+    fun `diagonal hanging player receives horizontal restoring acceleration toward directly below anchor`() {
+        // 支点 B=(0, 64, 0) に対して A=(6, 58, 0) に斜め下にぶら下がっている状態 (距離 約8.48m > maxDistance 8.0m)
+        val hangingA = PlayerPhysicsState(
+            position = Vec3(6.0, 58.0, 0.0),
+            velocity = Vec3.ZERO,
+            isOnGround = false,
+            isClimbing = false,
+            isSneaking = false
+        )
+        val anchorB = PlayerPhysicsState(
+            position = Vec3(0.0, 64.0, 0.0),
+            velocity = Vec3.ZERO,
+            isOnGround = true,
+            isClimbing = false,
+            isSneaking = true
+        )
+
+        val step = ChainPhysicsCalculator.calculateStep(hangingA, anchorB, defaultParams)
+        val targetA = step.targetVelocityA!!
+        // 鎖方向の引き戻しだけでなく、重力接線射影による支点直下(-X)方向への振り子加速が含まれること
+        assertTrue(targetA.x < -0.05, "Hanging player should accelerate horizontally toward under anchor, was ${targetA.x}")
+    }
+
+    @Test
+    fun `pendulum swing preserves tangential inertia and swings across bottom without exploding`() {
+        val anchorPos = Vec3(0.0, 64.0, 0.0)
+        val anchorB = PlayerPhysicsState(anchorPos, Vec3.ZERO, isOnGround = true, isClimbing = false, isSneaking = true)
+
+        // 支点の真下 (0, 55.8, 0) を右向き(+X)の接線速度 0.5/tick で通過する瞬間から60tickシミュレート
+        var posA = Vec3(0.0, 55.8, 0.0)
+        var velA = Vec3(0.5, 0.0, 0.0)
+        var maxPosX = 0.0
+
+        for (tick in 1..60) {
+            val stateA = PlayerPhysicsState(posA, velA, isOnGround = false, isClimbing = false, isSneaking = false)
+            val step = ChainPhysicsCalculator.calculateStep(stateA, anchorB, defaultParams)
+            val nextVel = step.targetVelocityA ?: Vec3(velA.x, velA.y - 0.075, velA.z)
+            assertTrue(nextVel.length() < 2.0, "Pendulum speed should stay bounded at tick $tick: $nextVel")
+            velA = nextVel
+            posA += velA
+            if (posA.x > maxPosX) maxPosX = posA.x
+        }
+
+        // 減衰に殺されず +X 側へしっかり振り子スイングすること (2.0ブロック以上振れる)
+        assertTrue(maxPosX > 2.0, "Pendulum should swing significantly to +X side, reached maxPosX=$maxPosX")
+    }
 }

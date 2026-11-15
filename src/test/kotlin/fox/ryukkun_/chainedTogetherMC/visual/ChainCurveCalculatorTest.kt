@@ -36,6 +36,11 @@ class ChainCurveCalculatorTest {
             maxSegments = 16
         )
         assertTrue(tautSegments.size >= 2)
+        assertEquals(
+            slackSegments.size,
+            tautSegments.size,
+            "Segment count should remain constant across distance changes to avoid entity respawn churn"
+        )
         for (seg in tautSegments) {
             assertEquals(70.0, seg.origin.y, 1e-5, "Taut chain should form a straight line with zero sag")
         }

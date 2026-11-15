@@ -39,7 +39,8 @@ object ChainCurveCalculator {
         if (!distance.isFinite() || distance < 0.05) return emptyList()
 
         val safeMaxDist = max(0.5, maxDistance)
-        val segmentCount = ceil(distance * 1.6).toInt().coerceIn(2, max(2, maxSegments))
+        // 距離変動のたびに BlockDisplay を spawn/remove しないよう、maxDistance 基準の固定セグメント数にする
+        val segmentCount = ceil(safeMaxDist * 1.6).toInt().coerceIn(4, max(4, maxSegments))
 
         // 余裕率から中央の最大垂れ下がり量 S を計算
         val ratio = (distance / safeMaxDist).coerceIn(0.0, 1.0)

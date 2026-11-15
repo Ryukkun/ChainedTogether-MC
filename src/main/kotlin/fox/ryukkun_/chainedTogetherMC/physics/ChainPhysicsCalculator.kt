@@ -9,8 +9,10 @@ import kotlin.math.min
  */
 object ChainPhysicsCalculator {
 
-    private const val GRAVITY_COMPENSATION_PER_TICK = -0.05
-    private const val PERP_HORIZONTAL_DAMPING = 0.65
+    private const val GRAVITY_PER_TICK = -0.075
+    private const val GROUND_PERP_HORIZONTAL_DAMPING = 0.65
+    private const val AIR_PERP_DAMPING = 0.98
+    private const val MAX_CENTRIPETAL_SPEED = 0.6
     private const val PAPER_SAFE_MAX_SPEED = 3.5
 
     /**
@@ -75,8 +77,8 @@ object ChainPhysicsCalculator {
         val isBHanging = !stateB.isAnchoredSurface && stateA.isAnchoredSurface &&
             (stateA.position.y - stateB.position.y) > 1.0
 
-        val targetA = projectEndpointVelocity(stateA, dirAB, desiredSpeedA)
-        val targetB = projectEndpointVelocity(stateB, dirBA, desiredSpeedB)
+        val targetA = projectEndpointVelocity(stateA, dirAB, desiredSpeedA, distance)
+        val targetB = projectEndpointVelocity(stateB, dirBA, desiredSpeedB, distance)
 
         return PhysicsStepResult(
             distance = distance,
@@ -92,33 +94,51 @@ object ChainPhysicsCalculator {
     private fun projectEndpointVelocity(
         state: PlayerPhysicsState,
         dirTowardOther: Vec3,
-        desiredPullSpeed: Double
+        desiredPullSpeed: Double,
+        distance: Double
     ): Vec3? {
         if (desiredPullSpeed <= 1e-4) return null
 
         val vParallel = state.velocity.dot(dirTowardOther)
+        // 鎖と垂直な接線速度成分を抽出
+        val vPerp = state.velocity - (dirTowardOther * vParallel)
+
+        val adjustedPerp: Vec3
+        val centripetalSpeed: Double
+
+        if (state.isAnchoredSurface) {
+            // 地上・ハシゴ上: 摩擦として水平接線成分を強めに減衰させ、地面めり込み(-Y)を防ぐ
+            val perpY = if (state.isOnGround && vPerp.y < 0.0) 0.0 else vPerp.y
+            adjustedPerp = Vec3(
+                vPerp.x * GROUND_PERP_HORIZONTAL_DAMPING,
+                perpY,
+                vPerp.z * GROUND_PERP_HORIZONTAL_DAMPING
+            )
+            centripetalSpeed = 0.0
+        } else {
+            // 空中・スイング中:
+            // 1. 重力ベクトル g=(0, GRAVITY_PER_TICK, 0) を鎖に垂直な接線平面へ射影し、振り子の復元加速度を得る
+            val gDotU = GRAVITY_PER_TICK * dirTowardOther.y
+            val gPerp = Vec3(
+                -gDotU * dirTowardOther.x,
+                GRAVITY_PER_TICK - gDotU * dirTowardOther.y,
+                -gDotU * dirTowardOther.z
+            )
+            // 2. 空気抵抗のみの軽い減衰(0.98)でスイングの慣性を保持する
+            adjustedPerp = (vPerp + gPerp) * AIR_PERP_DAMPING
+            // 3. 接線速度に応じた向心速度補正 (v_perp^2 / L) を加えて円弧軌道を維持する
+            centripetalSpeed = min(MAX_CENTRIPETAL_SPEED, adjustedPerp.lengthSquared() / distance.coerceAtLeast(0.5))
+        }
+
+        val effectivePullSpeed = min(PAPER_SAFE_MAX_SPEED, desiredPullSpeed + centripetalSpeed)
+
         // すでに目標速度以上で相手に向かって近づいている場合は介入せずスキップ（オーバーシュート・暴走防止）
-        if (vParallel >= desiredPullSpeed - 1e-4) {
+        if (vParallel >= effectivePullSpeed - 1e-4) {
             return null
         }
 
-        // 鎖と垂直な速度成分（横引っ張り時の落下速度Yや振り子成分）を抽出して保持
-        val vPerp = state.velocity - (dirTowardOther * vParallel)
-        val dampedPerpX = vPerp.x * PERP_HORIZONTAL_DAMPING
-        val dampedPerpZ = vPerp.z * PERP_HORIZONTAL_DAMPING
-        var perpY = if (state.isOnGround && vPerp.y < 0.0) 0.0 else vPerp.y
-
-        // 空中で setVelocity するとクライアント側で1tick分の重力が抜けるため、重力補償を加えて自然な落下を保つ
-        if (!state.isAnchoredSurface) {
-            perpY += GRAVITY_COMPENSATION_PER_TICK
-        }
-
-        val pullVec = dirTowardOther * desiredPullSpeed
-        val combined = Vec3(
-            pullVec.x + dampedPerpX,
-            pullVec.y + perpY,
-            pullVec.z + dampedPerpZ
-        )
+        val pullVec = dirTowardOther * effectivePullSpeed
+        val combined = pullVec + adjustedPerp
         return combined.clampLength(PAPER_SAFE_MAX_SPEED)
     }
 }
