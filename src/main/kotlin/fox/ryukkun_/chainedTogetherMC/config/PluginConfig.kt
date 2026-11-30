@@ -32,6 +32,10 @@ class PluginConfig(
     var sneakWeightMultiplier: Double = 2.5; private set
     var reduceFallDistanceWhileHanging: Boolean = true; private set
     var pullVehicles: Boolean = true; private set
+    var reelEnabled: Boolean = true; private set
+    var reelDurationTicks: Int = 10; private set
+    var reelPullSpeed: Double = 0.45; private set
+    var reelMinLookDot: Double = 0.25; private set
 
     // Visual
     var visualEnabled: Boolean = true; private set
@@ -100,6 +104,10 @@ class PluginConfig(
         sneakWeightMultiplier = yaml.getDouble("physics.sneak-weight-multiplier", 2.5).coerceAtLeast(1.0)
         reduceFallDistanceWhileHanging = yaml.getBoolean("physics.reduce-fall-distance-while-hanging", true)
         pullVehicles = yaml.getBoolean("physics.pull-vehicles", true)
+        reelEnabled = yaml.getBoolean("physics.reel-enabled", true)
+        reelDurationTicks = yaml.getInt("physics.reel-duration-ticks", 10).coerceIn(1, 40)
+        reelPullSpeed = yaml.getDouble("physics.reel-pull-speed", 0.45).coerceIn(0.1, 2.0)
+        reelMinLookDot = yaml.getDouble("physics.reel-min-look-dot", 0.25).coerceIn(-1.0, 0.99)
 
         visualEnabled = yaml.getBoolean("visual.enabled", true)
         val rawMatName = yaml.getString("visual.block-material", "IRON_CHAIN")

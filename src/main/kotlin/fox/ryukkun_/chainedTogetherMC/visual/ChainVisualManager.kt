@@ -73,7 +73,10 @@ class ChainVisualManager(
     /**
      * 毎ティック物理タスクから呼び出され、アクティブな鎖の表示を更新する。
      */
-    fun updateVisuals(activeLinkTensions: Map<LinkPair, Double>) {
+    fun updateVisuals(
+        activeLinkTensions: Map<LinkPair, Double>,
+        reelingLinks: Set<LinkPair> = emptySet()
+    ) {
         if (!config.visualEnabled) {
             if (displayPools.isNotEmpty()) clearAll()
             return
@@ -111,6 +114,7 @@ class ChainVisualManager(
             val endPos = getChainAnchor(playerB)
 
             val glowColor = when {
+                link in reelingLinks -> Color.fromRGB(80, 220, 255)
                 config.tensionGlowEnabled && tensionRatio >= 1.0 -> Color.fromRGB(255, 50, 50)
                 config.tensionGlowEnabled && tensionRatio >= config.tensionWarningRatio -> Color.fromRGB(255, 170, 40)
                 else -> Color.fromRGB(155, 155, 155)

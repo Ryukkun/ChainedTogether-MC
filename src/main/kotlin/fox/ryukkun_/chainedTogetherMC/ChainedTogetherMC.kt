@@ -5,7 +5,9 @@ import fox.ryukkun_.chainedTogetherMC.config.PluginConfig
 import fox.ryukkun_.chainedTogetherMC.listener.CombatListener
 import fox.ryukkun_.chainedTogetherMC.listener.EntityCleanupListener
 import fox.ryukkun_.chainedTogetherMC.listener.PlayerLifecycleListener
+import fox.ryukkun_.chainedTogetherMC.listener.ReelInteractListener
 import fox.ryukkun_.chainedTogetherMC.manager.GroupManager
+import fox.ryukkun_.chainedTogetherMC.manager.ReelManager
 import fox.ryukkun_.chainedTogetherMC.manager.RequestManager
 import fox.ryukkun_.chainedTogetherMC.manager.RespawnManager
 import fox.ryukkun_.chainedTogetherMC.physics.ChainPhysicsTask
@@ -26,6 +28,8 @@ class ChainedTogetherMC : JavaPlugin() {
         private set
     lateinit var respawnManager: RespawnManager
         private set
+    lateinit var reelManager: ReelManager
+        private set
 
     private var mainTickTask: BukkitTask? = null
 
@@ -40,6 +44,7 @@ class ChainedTogetherMC : JavaPlugin() {
         requestManager = RequestManager { pluginConfig.requestTimeoutSeconds }
         visualManager = ChainVisualManager(this, pluginConfig, groupManager)
         respawnManager = RespawnManager(this, pluginConfig, groupManager, visualManager)
+        reelManager = ReelManager(pluginConfig, groupManager, respawnManager)
 
         // 起動時に万が一残存していた孤立鎖エンティティを一掃
         visualManager.purgeAllOrphanedDisplays()
@@ -47,8 +52,9 @@ class ChainedTogetherMC : JavaPlugin() {
         val physicsTask = ChainPhysicsTask(
             config = pluginConfig,
             groupManager = groupManager,
-            onVisualUpdate = { activeLinkTensions ->
-                visualManager.updateVisuals(activeLinkTensions)
+            reelManager = reelManager,
+            onVisualUpdate = { activeLinkTensions, reelingLinks ->
+                visualManager.updateVisuals(activeLinkTensions, reelingLinks)
             }
         )
 
@@ -78,6 +84,7 @@ class ChainedTogetherMC : JavaPlugin() {
         )
         pm.registerEvents(CombatListener(pluginConfig, groupManager, respawnManager), this)
         pm.registerEvents(EntityCleanupListener(visualManager), this)
+        pm.registerEvents(ReelInteractListener(reelManager), this)
 
         // コマンド登録
         val commandExecutor = ChainCommandExecutor(
@@ -99,6 +106,9 @@ class ChainedTogetherMC : JavaPlugin() {
         mainTickTask?.cancel()
         mainTickTask = null
 
+        if (::reelManager.isInitialized) {
+            reelManager.clearAll()
+        }
         if (::respawnManager.isInitialized) {
             respawnManager.restoreAllOnShutdown()
         }

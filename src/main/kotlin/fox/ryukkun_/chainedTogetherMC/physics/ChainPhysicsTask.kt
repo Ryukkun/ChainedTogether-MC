@@ -2,6 +2,7 @@ package fox.ryukkun_.chainedTogetherMC.physics
 
 import fox.ryukkun_.chainedTogetherMC.config.PluginConfig
 import fox.ryukkun_.chainedTogetherMC.manager.GroupManager
+import fox.ryukkun_.chainedTogetherMC.manager.ReelManager
 import fox.ryukkun_.chainedTogetherMC.model.ChainGroup
 import fox.ryukkun_.chainedTogetherMC.model.LinkPair
 import net.kyori.adventure.text.Component
@@ -21,7 +22,8 @@ import kotlin.math.roundToInt
 class ChainPhysicsTask(
     private val config: PluginConfig,
     private val groupManager: GroupManager,
-    private val onVisualUpdate: (Map<LinkPair, Double>) -> Unit = {}
+    private val reelManager: ReelManager? = null,
+    private val onVisualUpdate: (Map<LinkPair, Double>, Set<LinkPair>) -> Unit = { _, _ -> }
 ) : Runnable {
 
     private data class LastActionBarState(
@@ -68,6 +70,11 @@ class ChainPhysicsTask(
         currentTrueVelocities.keys.retainAll(activeMemberUuids)
         lastActionBars.keys.retainAll(activeMemberUuids)
 
+        val pendingPulls = HashMap<UUID, MutableList<Vec3>>()
+        val capturedStates = HashMap<UUID, PlayerPhysicsState>()
+        val paramsByPlayer = HashMap<UUID, PhysicsParameters>()
+        val hangingPlayers = HashSet<UUID>()
+
         for (group in groups) {
             val links = group.computeActiveLinks { uuid ->
                 val p = onlinePlayers[uuid]
@@ -77,11 +84,6 @@ class ChainPhysicsTask(
 
             val params = buildPhysicsParams(group)
 
-            // 複数リンクから同時に引っ張られる場合の純粋引っ張りベクトルリスト（プレイヤーごとに合算して適用）
-            val pendingPulls = HashMap<UUID, MutableList<Vec3>>()
-            val capturedStates = HashMap<UUID, PlayerPhysicsState>()
-            val hangingPlayers = HashSet<UUID>()
-
             for (link in links) {
                 val playerA = onlinePlayers[link.first] ?: continue
                 val playerB = onlinePlayers[link.second] ?: continue
@@ -89,6 +91,8 @@ class ChainPhysicsTask(
 
                 val stateA = capturedStates.getOrPut(playerA.uniqueId) { captureState(playerA) }
                 val stateB = capturedStates.getOrPut(playerB.uniqueId) { captureState(playerB) }
+                paramsByPlayer[playerA.uniqueId] = params
+                paramsByPlayer[playerB.uniqueId] = params
 
                 val step = ChainPhysicsCalculator.calculateStep(stateA, stateB, params)
                 activeLinkTensions[link] = step.tensionRatio
@@ -114,23 +118,36 @@ class ChainPhysicsTask(
                     if (step.isBHanging) hangingPlayers.add(playerB.uniqueId)
                 }
             }
+        }
 
-            // 全リンクの合力をプレイヤーごとに1回だけ解決し、目標速度を適用
-            for ((uuid, pulls) in pendingPulls) {
-                val player = onlinePlayers[uuid] ?: continue
-                val state = capturedStates[uuid] ?: continue
-                val resolvedVelocity = ChainPhysicsCalculator.resolvePlayerVelocity(state, pulls, params) ?: continue
-                applyTargetVelocity(player, resolvedVelocity)
+        // 右クリック引き寄せ（リール）のベクトルを合算
+        val (reelPulls, reelingLinks) = reelManager?.tickAndCollectPulls(
+            onlinePlayers = onlinePlayers,
+            activeLinks = activeLinkTensions.keys,
+            nowMillis = nowMillis
+        ) ?: (emptyMap<UUID, List<Vec3>>() to emptySet())
 
-                if (config.reduceFallDistanceWhileHanging && uuid in hangingPlayers) {
-                    // 鎖で宙吊りになっている間は落下ダメージ蓄積と飛行キック判定を緩和
-                    player.fallDistance = (player.fallDistance * 0.5f).coerceAtMost(2.5f)
-                }
+        for ((targetUuid, pulls) in reelPulls) {
+            pendingPulls.getOrPut(targetUuid) { ArrayList(2) }.addAll(pulls)
+            hangingPlayers.add(targetUuid)
+        }
+
+        // 全リンクの合力をプレイヤーごとに1回だけ解決し、目標速度を適用
+        for ((uuid, pulls) in pendingPulls) {
+            val player = onlinePlayers[uuid] ?: continue
+            val state = capturedStates[uuid] ?: continue
+            val params = paramsByPlayer[uuid] ?: continue
+            val resolvedVelocity = ChainPhysicsCalculator.resolvePlayerVelocity(state, pulls, params) ?: continue
+            applyTargetVelocity(player, resolvedVelocity)
+
+            if (config.reduceFallDistanceWhileHanging && uuid in hangingPlayers) {
+                // 鎖で宙吊りまたは引き上げ中の間は落下ダメージ蓄積と飛行キック判定を緩和
+                player.fallDistance = (player.fallDistance * 0.5f).coerceAtMost(2.5f)
             }
         }
 
-        // 視覚表現マネージャーへ現在の有効リンクと張力率を通知
-        onVisualUpdate(activeLinkTensions)
+        // 視覚表現マネージャーへ現在の有効リンクと張力率・引き寄せ中リンクを通知
+        onVisualUpdate(activeLinkTensions, reelingLinks)
 
         // ActionBar 張力ゲージの更新（2 ticks ごとに差分チェックし、キャッシュ済み Component を送信）
         if (config.actionbarEnabled && tickCounter % 2L == 0L) {
