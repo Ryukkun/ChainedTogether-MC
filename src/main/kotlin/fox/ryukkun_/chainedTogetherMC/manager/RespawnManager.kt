@@ -8,6 +8,7 @@ import net.kyori.adventure.title.Title
 import org.bukkit.Bukkit
 import org.bukkit.GameMode
 import org.bukkit.Location
+import org.bukkit.World
 import org.bukkit.entity.Player
 import org.bukkit.plugin.Plugin
 import org.bukkit.potion.PotionEffect
@@ -289,7 +290,7 @@ class RespawnManager(
         val destination: Location = if (aliveTeammate != null) {
             findSafeNearbyLocation(aliveTeammate.location)
         } else {
-            resolvePersonalSpawnLocation(player, session.deathWorldUid)
+            resolvePersonalSpawnLocation(player)
         }
 
         safeTeleport(player, destination)
@@ -406,15 +407,16 @@ class RespawnManager(
         }
     }
 
-    private fun resolvePersonalSpawnLocation(player: Player, fallbackWorldUid: UUID): Location {
+    private fun resolvePersonalSpawnLocation(player: Player): Location {
         val personal = player.respawnLocation
         if (personal != null && personal.world != null) {
             return personal
         }
-        val fallbackWorld = Bukkit.getWorld(fallbackWorldUid)
+        // ベッド・リスポーンアンカー未設定時は死亡ディメンション（ネザー/エンド等）ではなく、必ずオーバーワールドの初期スポーンへ戻す
+        val overworld = Bukkit.getWorlds().firstOrNull { it.environment == World.Environment.NORMAL }
             ?: Bukkit.getWorlds().firstOrNull()
             ?: player.world
-        return fallbackWorld.spawnLocation
+        return overworld.spawnLocation
     }
 
     private fun findSafeNearbyLocation(base: Location): Location {
