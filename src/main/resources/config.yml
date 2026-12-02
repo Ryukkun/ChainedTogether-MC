@@ -43,7 +43,7 @@ visual:
   # 鎖の太さ（スケール X / Z）
   thickness: 0.35
   # 1リンクあたりの最大セグメント数
-  max-segments-per-link: 24
+  max-segments-per-link: 12
   # 鎖に余裕があるときの最大垂れ下がり量（ブロック）
   max-sag: 1.2
   # 補間時間（tick）

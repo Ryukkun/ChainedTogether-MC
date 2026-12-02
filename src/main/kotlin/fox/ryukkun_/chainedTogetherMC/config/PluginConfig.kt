@@ -41,7 +41,7 @@ class PluginConfig(
     var visualEnabled: Boolean = true; private set
     var blockMaterial: Material = Material.IRON_CHAIN; private set
     var visualThickness: Double = 0.35; private set
-    var maxSegmentsPerLink: Int = 24; private set
+    var maxSegmentsPerLink: Int = 12; private set
     var maxSag: Double = 1.2; private set
     var interpolationDuration: Int = 1; private set
     var updateIntervalTicks: Int = 1; private set
@@ -118,7 +118,7 @@ class PluginConfig(
         blockMaterial = resolvedMat
 
         visualThickness = yaml.getDouble("visual.thickness", 0.35).coerceIn(0.05, 1.5)
-        maxSegmentsPerLink = yaml.getInt("visual.max-segments-per-link", 24).coerceIn(2, 64)
+        maxSegmentsPerLink = yaml.getInt("visual.max-segments-per-link", 12).coerceIn(2, 64)
         maxSag = yaml.getDouble("visual.max-sag", 1.2).coerceAtLeast(0.0)
         interpolationDuration = yaml.getInt("visual.interpolation-duration", 1).coerceIn(0, 10)
         updateIntervalTicks = yaml.getInt("visual.update-interval-ticks", 1).coerceIn(1, 20)
