@@ -49,6 +49,7 @@ enum class MovementMedium {
     WATER,
     LAVA,
     FLYING,
+    ELYTRA,
     BOAT,
     MINECART,
     RIDDEN_LIVING

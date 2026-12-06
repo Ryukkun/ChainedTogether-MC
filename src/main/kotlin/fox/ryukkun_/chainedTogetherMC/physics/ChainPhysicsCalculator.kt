@@ -28,7 +28,7 @@ object ChainPhysicsCalculator {
             MovementMedium.MINECART -> params.groundWeight * 1.2
             MovementMedium.WATER -> params.groundWeight * 0.7
             MovementMedium.LAVA -> params.groundWeight * 0.8
-            MovementMedium.FLYING -> params.groundWeight
+            MovementMedium.FLYING, MovementMedium.ELYTRA -> params.groundWeight
             MovementMedium.RIDDEN_LIVING -> if (state.isOnGround) params.groundWeight else params.airWeight
             MovementMedium.AIR -> {
                 if (state.ticksSinceGrounded in 1..COYOTE_TRANSITION_TICKS) {
@@ -282,6 +282,7 @@ object ChainPhysicsCalculator {
                 effectiveGravity = state.effectiveGravity
             )
             MovementMedium.FLYING -> Vec3(vPerp.x * 0.91, vPerp.y * 0.91, vPerp.z * 0.91)
+            MovementMedium.ELYTRA -> Vec3(vPerp.x * 0.99, vPerp.y * 0.98, vPerp.z * 0.99)
             MovementMedium.RIDDEN_LIVING -> {
                 if (state.isOnGround) {
                     val perpY = if (vPerp.y < 0.0) 0.0 else vPerp.y

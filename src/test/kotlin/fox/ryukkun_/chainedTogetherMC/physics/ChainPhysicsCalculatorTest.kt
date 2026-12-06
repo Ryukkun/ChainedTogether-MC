@@ -352,4 +352,22 @@ class ChainPhysicsCalculatorTest {
         assertNull(stepToward.softBrakeA)
         assertNull(ChainPhysicsCalculator.resolvePlayerVelocity(movingTowardA, emptyList(), defaultParams, emptyList()))
     }
+
+    @Test
+    fun `elytra preserves tangential glide momentum with 0_99 horizontal and 0_98 vertical drag`() {
+        val elytraA = PlayerPhysicsState(
+            position = Vec3(0.0, 100.0, 0.0),
+            velocity = Vec3(0.0, -0.5, 1.0), // Z方向へ高速滑空中
+            isOnGround = false,
+            isClimbing = false,
+            isSneaking = false,
+            medium = MovementMedium.ELYTRA
+        )
+        val anchorB = PlayerPhysicsState(Vec3(10.0, 100.0, 0.0), Vec3.ZERO, isOnGround = true, isClimbing = false, isSneaking = false)
+        val step = ChainPhysicsCalculator.calculateStep(elytraA, anchorB, defaultParams)
+        val resolved = ChainPhysicsCalculator.resolvePlayerVelocity(elytraA, listOfNotNull(step.pullVectorA), defaultParams)!!
+
+        assertEquals(0.99, resolved.z, 1e-6, "Elytra horizontal tangential glide should use 0.99 drag")
+        assertEquals(-0.5 * 0.98, resolved.y, 1e-6, "Elytra vertical tangential glide should use 0.98 drag without extra -0.08 gravity")
+    }
 }

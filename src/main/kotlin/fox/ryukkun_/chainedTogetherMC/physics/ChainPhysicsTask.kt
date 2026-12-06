@@ -240,7 +240,8 @@ class ChainPhysicsTask(
         targetEntity is Boat -> MovementMedium.BOAT
         targetEntity is Minecart -> MovementMedium.MINECART
         targetEntity != player -> MovementMedium.RIDDEN_LIVING
-        player.isFlying || player.isGliding -> MovementMedium.FLYING
+        player.isGliding -> MovementMedium.ELYTRA
+        player.isFlying -> MovementMedium.FLYING
         player.isInLava -> MovementMedium.LAVA
         player.isInWater -> MovementMedium.WATER
         player.isClimbing -> MovementMedium.CLIMBING
