@@ -289,4 +289,61 @@ class ChainPhysicsCalculatorTest {
             assertEquals(0.0, resolved.y, 1e-6, "${stateA.medium} (sprint=${stateA.isSprinting}) should have 0 gravity")
         }
     }
+
+    @Test
+    fun `vanilla air gravity and drag formula matches LivingEntity travelInAir`() {
+        val fallingA = PlayerPhysicsState(
+            position = Vec3(0.0, 80.0, 0.0),
+            velocity = Vec3(0.0, -1.0, 0.0),
+            isOnGround = false,
+            isClimbing = false,
+            isSneaking = false,
+            medium = MovementMedium.AIR
+        )
+        val anchorB = PlayerPhysicsState(Vec3(10.0, 80.0, 0.0), Vec3.ZERO, isOnGround = true, isClimbing = false, isSneaking = false)
+        val step = ChainPhysicsCalculator.calculateStep(fallingA, anchorB, defaultParams)
+        val resolved = ChainPhysicsCalculator.resolvePlayerVelocity(fallingA, listOfNotNull(step.pullVectorA), defaultParams)!!
+
+        // バニラ計算: (-1.0 - 0.08) * 0.98 = -1.0584
+        assertEquals((-1.0 - 0.08) * 0.98, resolved.y, 1e-6)
+    }
+
+    @Test
+    fun `coyote time smoothly transitions weight after leaving ground`() {
+        val airTick1 = PlayerPhysicsState(Vec3.ZERO, Vec3.ZERO, false, false, false, MovementMedium.AIR, ticksSinceGrounded = 1)
+        val airTick3 = airTick1.copy(ticksSinceGrounded = 3)
+        val airTick10 = airTick1.copy(ticksSinceGrounded = 10)
+
+        val w1 = ChainPhysicsCalculator.computeWeight(airTick1, defaultParams)
+        val w3 = ChainPhysicsCalculator.computeWeight(airTick3, defaultParams)
+        val w10 = ChainPhysicsCalculator.computeWeight(airTick10, defaultParams)
+
+        assertTrue(w1 > w3 && w3 > w10, "Weight should transition smoothly: w1=$w1, w3=$w3, w10=$w10")
+        assertEquals(defaultParams.airWeight, w10, 1e-6)
+    }
+
+    @Test
+    fun `soft zone brakes only outward movement between 90 and 100 percent maxDistance`() {
+        val anchorB = PlayerPhysicsState(Vec3(7.6, 64.0, 0.0), Vec3.ZERO, isOnGround = true, isClimbing = false, isSneaking = false)
+
+        // 95%地点で相手から遠ざかる(-X)方向へ歩いている場合: 緩やかに減速し、逆走はしない
+        val movingAwayA = PlayerPhysicsState(Vec3(0.0, 64.0, 0.0), Vec3(-0.25, 0.0, 0.0), isOnGround = true, isClimbing = false, isSneaking = false)
+        val stepAway = ChainPhysicsCalculator.calculateStep(movingAwayA, anchorB, defaultParams)
+        assertFalse(stepAway.isTaut)
+        assertNull(stepAway.pullVectorA)
+        assertNotNull(stepAway.softBrakeA)
+        val resolvedAway = ChainPhysicsCalculator.resolvePlayerVelocity(
+            movingAwayA,
+            emptyList(),
+            defaultParams,
+            listOfNotNull(stepAway.softBrakeA)
+        )!!
+        assertTrue(resolvedAway.x > -0.25 && resolvedAway.x < 0.0, "Soft brake should slow outward speed without reversing: ${resolvedAway.x}")
+
+        // 静止または相手方向へ歩いている場合は介入しない
+        val movingTowardA = movingAwayA.copy(velocity = Vec3(0.20, 0.0, 0.0))
+        val stepToward = ChainPhysicsCalculator.calculateStep(movingTowardA, anchorB, defaultParams)
+        assertNull(stepToward.softBrakeA)
+        assertNull(ChainPhysicsCalculator.resolvePlayerVelocity(movingTowardA, emptyList(), defaultParams, emptyList()))
+    }
 }

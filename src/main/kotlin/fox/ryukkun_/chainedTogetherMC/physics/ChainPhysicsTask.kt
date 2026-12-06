@@ -39,6 +39,12 @@ class ChainPhysicsTask(
     private val lastPositions: MutableMap<UUID, Pair<UUID, Vec3>> = HashMap()
     private val currentTrueVelocities: MutableMap<UUID, Vec3> = HashMap()
 
+    /** 通信ジッターで1〜2tick座標未更新になった際に速度をゼロ落ちさせないためのカウンタ */
+    private val stationaryTicks: MutableMap<UUID, Int> = HashMap()
+
+    /** ジャンプ時のコヨーテタイム重み遷移用：最後に接地していた tick */
+    private val lastGroundedTick: MutableMap<UUID, Long> = HashMap()
+
     /** ActionBar の送信状態キャッシュ（同値再送スキップ用） */
     private val lastActionBars: MutableMap<UUID, LastActionBarState> = HashMap()
 
@@ -70,10 +76,13 @@ class ChainPhysicsTask(
         }
         lastPositions.keys.retainAll(activeMemberUuids)
         currentTrueVelocities.keys.retainAll(activeMemberUuids)
+        stationaryTicks.keys.retainAll(activeMemberUuids)
+        lastGroundedTick.keys.retainAll(activeMemberUuids)
         lastActionBars.keys.retainAll(activeMemberUuids)
 
         // キーを「速度適用対象エンティティUUID」に統一し、2人乗り乗り物への二重上書きを防止する
         val pendingPulls = HashMap<UUID, MutableList<Vec3>>()
+        val pendingSoftBrakes = HashMap<UUID, MutableList<Vec3>>()
         val capturedStates = HashMap<UUID, PlayerPhysicsState>()
         val paramsByEntity = HashMap<UUID, PhysicsParameters>()
         val targetEntities = HashMap<UUID, Entity>()
@@ -133,6 +142,17 @@ class ChainPhysicsTask(
                     }
                     if (step.isAHanging) hangingPlayers.add(playerA.uniqueId)
                     if (step.isBHanging) hangingPlayers.add(playerB.uniqueId)
+                } else {
+                    if (!playerA.isSleeping) {
+                        step.softBrakeA?.let { brake ->
+                            pendingSoftBrakes.getOrPut(entityIdA) { ArrayList(2) }.add(brake)
+                        }
+                    }
+                    if (!playerB.isSleeping) {
+                        step.softBrakeB?.let { brake ->
+                            pendingSoftBrakes.getOrPut(entityIdB) { ArrayList(2) }.add(brake)
+                        }
+                    }
                 }
             }
         }
@@ -153,11 +173,17 @@ class ChainPhysicsTask(
         }
 
         // 全リンクの合力をエンティティごとに1回だけ解決し、目標速度を適用
-        for ((entityUuid, pulls) in pendingPulls) {
+        val entitiesToResolve = HashSet<UUID>(pendingPulls.keys.size + pendingSoftBrakes.keys.size)
+        entitiesToResolve.addAll(pendingPulls.keys)
+        entitiesToResolve.addAll(pendingSoftBrakes.keys)
+
+        for (entityUuid in entitiesToResolve) {
             val targetEntity = targetEntities[entityUuid] ?: continue
             val state = capturedStates[entityUuid] ?: continue
             val params = paramsByEntity[entityUuid] ?: continue
-            val resolvedVelocity = ChainPhysicsCalculator.resolvePlayerVelocity(state, pulls, params) ?: continue
+            val pulls = pendingPulls[entityUuid] ?: emptyList()
+            val brakes = pendingSoftBrakes[entityUuid] ?: emptyList()
+            val resolvedVelocity = ChainPhysicsCalculator.resolvePlayerVelocity(state, pulls, params, brakes) ?: continue
             val safe = resolvedVelocity.clampLength(3.5) // Paper の Velocity component 上限(4.0)に対する絶対安全マージン
             targetEntity.velocity = Vector(safe.x, safe.y, safe.z)
         }
@@ -230,9 +256,36 @@ class ChainPhysicsTask(
 
         val trueVel = if (prev != null && prev.first == worldUid) {
             val delta = currentPos - prev.second
-            // テレポート直後などの極端な座標飛びは実速度として扱わない
-            if (delta.lengthSquared() <= 25.0) delta else fallbackVel
+            val lenSq = delta.lengthSquared()
+            when {
+                // テレポート直後などの極端な座標飛びは実速度として扱わない
+                lenSq > 25.0 -> {
+                    stationaryTicks[player.uniqueId] = 0
+                    fallbackVel
+                }
+                // 通信ジッターによる 1〜2 tick の座標未更新では即座に ZERO へリセットしない
+                lenSq < 1e-8 -> {
+                    val stalled = (stationaryTicks[player.uniqueId] ?: 0) + 1
+                    stationaryTicks[player.uniqueId] = stalled
+                    if (stalled <= 2) {
+                        (currentTrueVelocities[player.uniqueId] ?: Vec3.ZERO) * 0.90
+                    } else {
+                        Vec3.ZERO
+                    }
+                }
+                else -> {
+                    val prevStalled = stationaryTicks[player.uniqueId] ?: 0
+                    stationaryTicks[player.uniqueId] = 0
+                    if (prevStalled >= 1) {
+                        // まとめ到着したパケットの過大差分を 1 tick 分へ正規化
+                        delta * (1.0 / (prevStalled + 1).coerceAtMost(2).toDouble())
+                    } else {
+                        delta
+                    }
+                }
+            }
         } else {
+            stationaryTicks[player.uniqueId] = 0
             fallbackVel
         }
         currentTrueVelocities[player.uniqueId] = trueVel
@@ -245,14 +298,20 @@ class ChainPhysicsTask(
         @Suppress("DEPRECATION")
         val onGround = targetEntity.isOnGround
         val isPlayerSelf = targetEntity == player
+        val medium = detectMedium(player, targetEntity, onGround)
+        if (medium == MovementMedium.GROUND || medium == MovementMedium.CLIMBING) {
+            lastGroundedTick[player.uniqueId] = tickCounter
+        }
+        val ticksSinceGrounded = (tickCounter - (lastGroundedTick[player.uniqueId] ?: -1000L)).toInt().coerceAtLeast(0)
         return PlayerPhysicsState(
             position = Vec3(loc.x, loc.y, loc.z),
             velocity = vel,
             isOnGround = onGround,
             isClimbing = if (isPlayerSelf) player.isClimbing else false,
             isSneaking = if (isPlayerSelf) player.isSneaking else false,
-            medium = detectMedium(player, targetEntity, onGround),
-            isSprinting = if (isPlayerSelf) player.isSprinting else false
+            medium = medium,
+            isSprinting = if (isPlayerSelf) player.isSprinting else false,
+            ticksSinceGrounded = ticksSinceGrounded
         )
     }
 

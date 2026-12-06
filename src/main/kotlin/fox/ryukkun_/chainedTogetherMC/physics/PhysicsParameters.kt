@@ -68,7 +68,8 @@ data class PlayerPhysicsState(
         isOnGround -> MovementMedium.GROUND
         else -> MovementMedium.AIR
     },
-    val isSprinting: Boolean = false
+    val isSprinting: Boolean = false,
+    val ticksSinceGrounded: Int = 999
 ) {
     val isAnchoredSurface: Boolean
         get() = medium == MovementMedium.GROUND ||
@@ -103,6 +104,8 @@ data class PhysicsStepResult(
     val isTaut: Boolean,
     val pullVectorA: Vec3?,
     val pullVectorB: Vec3?,
+    val softBrakeA: Vec3? = null,
+    val softBrakeB: Vec3? = null,
     val isAHanging: Boolean,
     val isBHanging: Boolean
 )
