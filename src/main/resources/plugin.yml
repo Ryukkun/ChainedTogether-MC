@@ -10,7 +10,7 @@ commands:
   chain:
     description: ChainedTogether main command
     aliases: [ct, chainedtogether]
-    usage: /chain <link|accept|deny|leave|info|party|config|admin>
+    usage: /chain <party|config|admin|help>
 
 permissions:
   chainedtogether.use:

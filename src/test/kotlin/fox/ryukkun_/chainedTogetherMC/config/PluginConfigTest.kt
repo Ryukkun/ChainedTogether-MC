@@ -41,10 +41,16 @@ class PluginConfigTest {
 
         // デフォルト値と /chain config 相当の保存・再読み込み検証
         assertTrue(pluginConfig.preventLeaveWhileFalling)
-        assertTrue(pluginConfig.updateConfigValue("friendly-fire", "knockback").isSuccess)
+        // 全37項目がレジストリに登録され、フルキー・短縮キーの両方で検索・更新できること
+        assertTrue(pluginConfig.configEntries.size == 37)
+        assertTrue(pluginConfig.updateConfigValue("gameplay.friendly-fire", "knockback").isSuccess)
         assertTrue(pluginConfig.updateConfigValue("shared-death", "true").isSuccess)
+        assertTrue(pluginConfig.updateConfigValue("visual.max-segments-per-link", "10").isSuccess)
+        assertTrue(pluginConfig.updateConfigValue("groups.max-group-size", "6").isSuccess)
         pluginConfig.loadOrReload()
         assertTrue(pluginConfig.friendlyFireMode == fox.ryukkun_.chainedTogetherMC.model.FriendlyFireMode.KNOCKBACK_ONLY)
         assertTrue(pluginConfig.sharedDeath)
+        assertTrue(pluginConfig.maxSegmentsPerLink == 10)
+        assertTrue(pluginConfig.maxGroupSize == 6)
     }
 }

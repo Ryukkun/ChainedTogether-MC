@@ -41,15 +41,25 @@ class ChainCommandExecutor(
         }
 
         when (args[0].lowercase()) {
-            "link", "connect", "join" -> handleLink(sender, args)
-            "accept" -> handleAccept(sender, args)
-            "deny" -> handleDeny(sender, args)
-            "leave", "unlink" -> handleLeave(sender)
-            "info", "status" -> handleInfo(sender)
             "party", "p" -> handleParty(sender, args)
             "config" -> handleConfig(sender, args)
             "admin" -> handleAdmin(sender, args)
             "help" -> sendHelp(sender)
+            "link", "connect", "join", "invite" -> {
+                Messages.sendError(sender, "コマンドが /chain party へ統合されました。", "使用方法: /chain party invite <プレイヤー名>")
+            }
+            "accept" -> {
+                Messages.sendError(sender, "コマンドが /chain party へ統合されました。", "使用方法: /chain party accept [プレイヤー名]")
+            }
+            "deny" -> {
+                Messages.sendError(sender, "コマンドが /chain party へ統合されました。", "使用方法: /chain party deny [プレイヤー名]")
+            }
+            "leave", "unlink" -> {
+                Messages.sendError(sender, "コマンドが /chain party へ統合されました。", "使用方法: /chain party leave")
+            }
+            "info", "status" -> {
+                Messages.sendError(sender, "コマンドが /chain party へ統合されました。", "使用方法: /chain party info")
+            }
             else -> {
                 Messages.sendError(
                     sender,
@@ -61,7 +71,7 @@ class ChainCommandExecutor(
         return true
     }
 
-    private fun handleLink(sender: CommandSender, args: Array<out String>) {
+    private fun handleLink(sender: CommandSender, targetNameArg: String?) {
         val player = sender as? Player ?: run {
             Messages.sendError(
                 sender,
@@ -82,24 +92,24 @@ class ChainCommandExecutor(
             val sec = respawnManager.getRemainingRespawnSeconds(player.uniqueId)
             Messages.sendError(
                 player,
-                "復活待機中（残り ${sec}秒）は鎖の連結コマンドを実行できません。",
-                "復活が完了してから再度 /chain link を実行してください。"
+                "復活待機中（残り ${sec}秒）は招待コマンドを実行できません。",
+                "復活が完了してから再度 /chain party invite を実行してください。"
             )
             return
         }
-        if (args.size < 2) {
+        if (targetNameArg == null) {
             Messages.sendError(
                 player,
-                "連結する相手のプレイヤー名が指定されていません。",
-                "使用方法: /chain link <プレイヤー名>（例: /chain link Steve）"
+                "招待する相手のプレイヤー名が指定されていません。",
+                "使用方法: /chain party invite <プレイヤー名>（例: /chain party invite Steve）"
             )
             return
         }
 
-        val target = Bukkit.getPlayerExact(args[1]) ?: run {
+        val target = Bukkit.getPlayerExact(targetNameArg) ?: run {
             Messages.sendError(
                 player,
-                "プレイヤー '${args[1]}' は現在オンラインではありません。",
+                "プレイヤー '$targetNameArg' は現在オンラインではありません。",
                 "プレイヤー名のスペル（大文字・小文字）を確認するか、相手がログインしてから実行してください。"
             )
             return
@@ -107,7 +117,7 @@ class ChainCommandExecutor(
         if (target.uniqueId == player.uniqueId) {
             Messages.sendError(
                 player,
-                "自分自身と鎖を繋ぐことはできません。",
+                "自分自身を招待することはできません。",
                 "他のオンラインプレイヤーの名前を指定してください。"
             )
             return
@@ -145,8 +155,8 @@ class ChainCommandExecutor(
         if (existingRemaining != null) {
             Messages.sendError(
                 player,
-                "'${target.name}' には既に連結リクエストを送信済みです（残り ${existingRemaining}秒）。",
-                "相手が /chain accept ${player.name} を実行するまでお待ちください。"
+                "'${target.name}' には既に招待を送信済みです（残り ${existingRemaining}秒）。",
+                "相手が /chain party accept ${player.name} を実行するまでお待ちください。"
             )
             return
         }
@@ -154,19 +164,19 @@ class ChainCommandExecutor(
         requestManager.createRequest(senderUuid = player.uniqueId, targetUuid = target.uniqueId)
         Messages.send(
             player,
-            "<green><target> に鎖の連結リクエストを送信しました（有効期限 ${config.requestTimeoutSeconds}秒）。</green>",
+            "<green><target> に鎖パーティーの招待を送信しました（有効期限 ${config.requestTimeoutSeconds}秒）。</green>",
             Messages.tag("target", target.name)
         )
 
-        val inviteMsg = "<aqua>${player.name}</aqua> <gray>から鎖の連結リクエストが届きました！</gray> " +
-            "<green><bold><click:run_command:'/chain accept ${player.name}'>" +
+        val inviteMsg = "<aqua>${player.name}</aqua> <gray>から鎖パーティーの招待が届きました！</gray> " +
+            "<green><bold><click:run_command:'/chain party accept ${player.name}'>" +
             "<hover:show_text:'<green>クリックして承認（相手がTPして合流します）</green>'>[承認]</hover></click></bold></green> " +
-            "<red><bold><click:run_command:'/chain deny ${player.name}'>" +
+            "<red><bold><click:run_command:'/chain party deny ${player.name}'>" +
             "<hover:show_text:'<red>クリックして拒否</red>'>[拒否]</hover></click></bold></red>"
         target.sendMessage(Messages.parse(inviteMsg))
     }
 
-    private fun handleAccept(sender: CommandSender, args: Array<out String>) {
+    private fun handleAccept(sender: CommandSender, senderNameArg: String?) {
         val player = sender as? Player ?: run {
             Messages.sendError(sender, "このコマンドはプレイヤーのみ実行できます。")
             return
@@ -175,8 +185,8 @@ class ChainCommandExecutor(
             val sec = respawnManager.getRemainingRespawnSeconds(player.uniqueId)
             Messages.sendError(
                 player,
-                "復活待機中（残り ${sec}秒）はリクエストを承認できません。",
-                "復活が完了してから再度 /chain accept を実行してください。"
+                "復活待機中（残り ${sec}秒）は招待を承認できません。",
+                "復活が完了してから再度 /chain party accept を実行してください。"
             )
             return
         }
@@ -185,27 +195,27 @@ class ChainCommandExecutor(
         if (pendingList.isEmpty()) {
             Messages.sendError(
                 player,
-                "現在、承認待ちの連結リクエストがありません（または有効期限が切れました）。",
-                "相手に /chain link ${player.name} を再送信してもらってください。"
+                "現在、承認待ちの招待がありません（または有効期限が切れました）。",
+                "相手に /chain party invite ${player.name} を再送信してもらってください。"
             )
             return
         }
 
-        val specifiedSender = if (args.size >= 2) Bukkit.getPlayerExact(args[1]) else null
-        if (args.size >= 2 && specifiedSender == null) {
+        val specifiedSender = if (senderNameArg != null) Bukkit.getPlayerExact(senderNameArg) else null
+        if (senderNameArg != null && specifiedSender == null) {
             Messages.sendError(
                 player,
-                "プレイヤー '${args[1]}' は現在オフラインです。",
-                "リクエスト送信者がログインしている状態で承認してください。"
+                "プレイヤー '$senderNameArg' は現在オフラインです。",
+                "招待送信者がログインしている状態で承認してください。"
             )
             return
         }
-        if (args.size < 2 && pendingList.size > 1) {
+        if (senderNameArg == null && pendingList.size > 1) {
             val senderNames = pendingList.mapNotNull { Bukkit.getPlayer(it.senderUuid)?.name }.joinToString(", ")
             Messages.sendError(
                 player,
-                "複数のプレイヤーから連結リクエストが届いています（$senderNames）。",
-                "/chain accept <プレイヤー名> で承認する相手を指定してください。"
+                "複数のプレイヤーから招待が届いています（$senderNames）。",
+                "/chain party accept <プレイヤー名> で承認する相手を指定してください。"
             )
             return
         }
@@ -214,11 +224,11 @@ class ChainCommandExecutor(
             targetUuid = player.uniqueId,
             senderUuid = specifiedSender?.uniqueId
         ) ?: run {
-            val targetName = specifiedSender?.name ?: args.getOrNull(1) ?: "指定されたプレイヤー"
+            val targetName = specifiedSender?.name ?: senderNameArg ?: "指定されたプレイヤー"
             Messages.sendError(
                 player,
-                "'$targetName' からの有効な連結リクエストが見つかりません。",
-                "リクエストの有効期限（${config.requestTimeoutSeconds}秒）が切れた可能性があります。"
+                "'$targetName' からの有効な招待が見つかりません。",
+                "招待の有効期限（${config.requestTimeoutSeconds}秒）が切れた可能性があります。"
             )
             return
         }
@@ -226,8 +236,8 @@ class ChainCommandExecutor(
         val requester = Bukkit.getPlayer(req.senderUuid) ?: run {
             Messages.sendError(
                 player,
-                "リクエスト送信者がオフラインになったため連結できませんでした。",
-                "相手が再ログインした後に再度 /chain link を実行してもらってください。"
+                "招待送信者がオフラインになったため合流できませんでした。",
+                "相手が再ログインした後に再度 /chain party invite を実行してもらってください。"
             )
             return
         }
@@ -237,7 +247,7 @@ class ChainCommandExecutor(
             Messages.sendError(
                 player,
                 "${requester.name} は現在死亡または復活待機中です$waitText。",
-                "相手が復活した後に再度リクエストを送ってもらってください。"
+                "相手が復活した後に再度招待を送ってもらってください。"
             )
             return
         }
@@ -251,17 +261,17 @@ class ChainCommandExecutor(
         establishLinkAndTeleport(requester = requester, accepter = player)
     }
 
-    private fun handleDeny(sender: CommandSender, args: Array<out String>) {
+    private fun handleDeny(sender: CommandSender, senderNameArg: String?) {
         val player = sender as? Player ?: run {
             Messages.sendError(sender, "このコマンドはプレイヤーのみ実行できます。")
             return
         }
-        val specifiedSender = if (args.size >= 2) Bukkit.getPlayerExact(args[1]) else null
-        if (args.size >= 2 && specifiedSender == null) {
+        val specifiedSender = if (senderNameArg != null) Bukkit.getPlayerExact(senderNameArg) else null
+        if (senderNameArg != null && specifiedSender == null) {
             Messages.sendError(
                 player,
-                "プレイヤー '${args[1]}' は現在オフラインです。",
-                "プレイヤー名を指定せずに /chain deny を実行するか、正しい名前を指定してください。"
+                "プレイヤー '$senderNameArg' は現在オフラインです。",
+                "プレイヤー名を指定せずに /chain party deny を実行するか、正しい名前を指定してください。"
             )
             return
         }
@@ -271,17 +281,17 @@ class ChainCommandExecutor(
         ) ?: run {
             Messages.sendError(
                 player,
-                "拒否できる有効な連結リクエストがありません。",
+                "拒否できる有効な招待がありません。",
                 "既に期限切れ（${config.requestTimeoutSeconds}秒）または処理済みです。"
             )
             return
         }
 
-        Messages.sendInfo(player, "連結リクエストを拒否しました。")
+        Messages.sendInfo(player, "パーティー招待を拒否しました。")
         Bukkit.getPlayer(req.senderUuid)?.let { requester ->
             Messages.send(
                 requester,
-                "<red><target> に鎖の連結リクエストを拒否されました。</red>",
+                "<red><target> に鎖パーティーの招待を拒否されました。</red>",
                 Messages.tag("target", player.name)
             )
         }
@@ -867,17 +877,35 @@ class ChainCommandExecutor(
             return
         }
         val sub = args.getOrNull(1)?.lowercase() ?: "info"
-        if (sub == "info") {
-            handleInfo(player)
-            return
-        }
-        if (sub == "help") {
-            sendPartyHelp(player)
-            return
+        when (sub) {
+            "invite", "link", "connect", "join" -> {
+                handleLink(player, args.getOrNull(2))
+                return
+            }
+            "accept" -> {
+                handleAccept(player, args.getOrNull(2))
+                return
+            }
+            "deny" -> {
+                handleDeny(player, args.getOrNull(2))
+                return
+            }
+            "leave", "unlink" -> {
+                handleLeave(player)
+                return
+            }
+            "info", "status" -> {
+                handleInfo(player)
+                return
+            }
+            "help" -> {
+                sendPartyHelp(player)
+                return
+            }
         }
 
         val group = groupManager.getGroupByPlayer(player.uniqueId) ?: run {
-            Messages.sendError(player, "現在どの鎖グループにも所属していません。")
+            Messages.sendError(player, "現在どの鎖グループにも所属していません。", "/chain party invite <プレイヤー名> で招待できます。")
             return
         }
         if (group.leaderUuid != player.uniqueId) {
@@ -1057,29 +1085,49 @@ class ChainCommandExecutor(
             Messages.sendError(sender, "グローバル設定を変更する権限がありません。", "権限ノード 'chainedtogether.admin' が必要です。")
             return
         }
+        val categories = listOf("physics", "visual", "groups", "gameplay")
         if (args.size == 1) {
-            Messages.send(sender, "<gold>現在のグローバル設定 (/chain config <項目> <値>):</gold>")
-            sender.sendMessage(Messages.parseRaw(" <gray>-</gray> <aqua>friendly-fire</aqua>: <white>${config.friendlyFireMode.configValue}</white> <gray>(${config.friendlyFireMode.displayName})</gray>"))
-            sender.sendMessage(Messages.parseRaw(" <gray>-</gray> <aqua>shared-death</aqua>: <white>${config.sharedDeath}</white>"))
-            sender.sendMessage(Messages.parseRaw(" <gray>-</gray> <aqua>prevent-leave-while-falling</aqua>: <white>${config.preventLeaveWhileFalling}</white>"))
-            sender.sendMessage(Messages.parseRaw(" <gray>-</gray> <aqua>max-distance</aqua>: <white>${config.maxDistance}</white>"))
-            sender.sendMessage(Messages.parseRaw(" <gray>-</gray> <aqua>pull-strength</aqua>: <white>${config.pullStrength}</white>"))
-            sender.sendMessage(Messages.parseRaw(" <gray>-</gray> <aqua>affect-creative</aqua>: <white>${config.affectCreative}</white>"))
-            sender.sendMessage(Messages.parseRaw(" <gray>-</gray> <aqua>reel-enabled</aqua>: <white>${config.reelEnabled}</white>"))
-            sender.sendMessage(Messages.parseRaw(" <gray>-</gray> <aqua>reel-item</aqua>: <white>${config.reelItem.name}</white>"))
-            sender.sendMessage(Messages.parseRaw(" <gray>-</gray> <aqua>default-topology</aqua>: <white>${config.defaultTopology}</white>"))
-            sender.sendMessage(Messages.parseRaw(" <gray>-</gray> <aqua>respawn-wait-seconds</aqua>: <white>${config.respawnWaitSeconds}</white>"))
+            Messages.send(sender, "<gold>グローバル設定カテゴリ（クリックで一覧表示 / 各項目ホバーで説明）:</gold>")
+            val line = StringBuilder(" ")
+            for (cat in categories) {
+                val count = config.configEntries.count { it.category == cat }
+                line.append("<aqua><bold><click:run_command:'/chain config $cat'>")
+                line.append("<hover:show_text:'<yellow>クリックして $cat カテゴリの全${count}項目を表示</yellow>'>[$cat ($count)]</hover>")
+                line.append("</click></bold></aqua> ")
+            }
+            sender.sendMessage(Messages.parseRaw(line.toString().trimEnd()))
             return
         }
-        if (args.size < 3) {
-            Messages.sendError(sender, "値が指定されていません。", "使用方法: /chain config <項目> <値>")
+
+        val arg1 = args[1].lowercase()
+        if (args.size == 2 && arg1 in categories) {
+            val entries = config.configEntries.filter { it.category == arg1 }
+            Messages.send(sender, "<gold>設定カテゴリ [$arg1]（${entries.size}項目 / ホバーで説明・クリックで入力）:</gold>")
+            for (entry in entries) {
+                sendConfigEntryLine(sender, entry)
+            }
             return
         }
-        val key = args[1]
+
+        if (args.size == 2) {
+            val entry = config.findConfigEntry(arg1)
+            if (entry != null) {
+                Messages.send(sender, "<gold>設定項目詳細:</gold>")
+                sendConfigEntryLine(sender, entry)
+            } else {
+                Messages.sendError(
+                    sender,
+                    "不明なカテゴリまたは設定項目 '$arg1' です。",
+                    "/chain config でカテゴリ一覧を確認してください。"
+                )
+            }
+            return
+        }
+
         val value = args[2]
-        config.updateConfigValue(key, value).fold(
-            onSuccess = {
-                Messages.sendSuccess(sender, "設定 '${key.lowercase()}' を '$value' に更新し、config.yml に保存しました。")
+        config.updateConfigValue(arg1, value).fold(
+            onSuccess = { entry ->
+                Messages.sendSuccess(sender, "設定 '${entry.fullKey}' を '${entry.getter()}' に更新し、config.yml に保存しました。")
             },
             onFailure = { err ->
                 Messages.sendError(sender, "設定を更新できませんでした: ${err.message ?: "不明なエラー"}")
@@ -1087,25 +1135,40 @@ class ChainCommandExecutor(
         )
     }
 
+    private fun sendConfigEntryLine(sender: CommandSender, entry: PluginConfig.ConfigEntry) {
+        val hover = "<gold>${entry.fullKey}</gold><newline>" +
+            "<white>${entry.description}</white><newline>" +
+            "<gray>有効値/範囲: <yellow>${entry.rangeHint}</yellow></gray><newline>" +
+            "<green>クリックでチャット欄に入力</green>"
+        val line = " <gray>-</gray> " +
+            "<click:suggest_command:'/chain config ${entry.fullKey} '>" +
+            "<hover:show_text:'$hover'>" +
+            "<aqua>${entry.fullKey}</aqua>: <white>${entry.getter()}</white> <dark_gray>[?]</dark_gray>" +
+            "</hover></click>"
+        sender.sendMessage(Messages.parseRaw(line))
+    }
+
     private fun sendPartyHelp(sender: CommandSender) {
         Messages.send(sender, "<gold>パーティーコマンド (/chain party):</gold>")
+        sender.sendMessage(Messages.parseRaw(" <aqua>/chain party invite <player></aqua> <gray>- プレイヤーを鎖パーティーに招待</gray>"))
+        sender.sendMessage(Messages.parseRaw(" <aqua>/chain party accept [player]</aqua> <gray>- 招待を承認して合流する</gray>"))
+        sender.sendMessage(Messages.parseRaw(" <aqua>/chain party deny [player]</aqua> <gray>- 招待を拒否する</gray>"))
+        sender.sendMessage(Messages.parseRaw(" <aqua>/chain party leave</aqua> <gray>- 現在のグループから離脱する</gray>"))
         sender.sendMessage(Messages.parseRaw(" <aqua>/chain party info</aqua> <gray>- リーダー・メンバー・設定を表示</gray>"))
-        sender.sendMessage(Messages.parseRaw(" <aqua>/chain party set <項目> <値></aqua> <gray>- (リーダー) グループ設定変更</gray>"))
-        sender.sendMessage(Messages.parseRaw(" <aqua>/chain party transfer <player></aqua> <gray>- (リーダー) リーダー譲渡</gray>"))
-        sender.sendMessage(Messages.parseRaw(" <aqua>/chain party kick <player></aqua> <gray>- (リーダー) メンバーを外す</gray>"))
-        sender.sendMessage(Messages.parseRaw(" <aqua>/chain party disband</aqua> <gray>- (リーダー) グループ解散</gray>"))
+        val isLeader = sender is Player && groupManager.getGroupByPlayer(sender.uniqueId)?.leaderUuid == sender.uniqueId
+        if (isLeader) {
+            sender.sendMessage(Messages.parseRaw(" <yellow>/chain party set <項目> <値></yellow> <gray>- (リーダー) グループ設定変更</gray>"))
+            sender.sendMessage(Messages.parseRaw(" <yellow>/chain party transfer <player></yellow> <gray>- (リーダー) リーダー譲渡</gray>"))
+            sender.sendMessage(Messages.parseRaw(" <yellow>/chain party kick <player></yellow> <gray>- (リーダー) メンバーを外す</gray>"))
+            sender.sendMessage(Messages.parseRaw(" <yellow>/chain party disband</aqua> <gray>- (リーダー) グループ解散</gray>"))
+        }
     }
 
     private fun sendHelp(sender: CommandSender) {
         Messages.send(sender, "<gold>ChainedTogether コマンド一覧:</gold>")
-        sender.sendMessage(Messages.parseRaw(" <aqua>/chain link <player></aqua> <gray>- プレイヤーに鎖の連結を申し込む（承認時に自動TP）</gray>"))
-        sender.sendMessage(Messages.parseRaw(" <aqua>/chain accept [player]</aqua> <gray>- 連結リクエストを承認して合流する</gray>"))
-        sender.sendMessage(Messages.parseRaw(" <aqua>/chain deny [player]</aqua> <gray>- 連結リクエストを拒否する</gray>"))
-        sender.sendMessage(Messages.parseRaw(" <aqua>/chain leave</aqua> <gray>- 現在のグループから離脱して鎖を外す</gray>"))
-        sender.sendMessage(Messages.parseRaw(" <aqua>/chain info</aqua> <gray>- 現在のグループ情報を表示する</gray>"))
-        sender.sendMessage(Messages.parseRaw(" <aqua>/chain party ...</aqua> <gray>- パーティーリーダー操作（設定・譲渡・キック・解散）</gray>"))
+        sender.sendMessage(Messages.parseRaw(" <aqua>/chain party ...</aqua> <gray>- 鎖パーティー操作（招待・承認・離脱・情報・リーダー操作）</gray>"))
         if (sender.hasPermission("chainedtogether.admin")) {
-            sender.sendMessage(Messages.parseRaw(" <gold>/chain config ...</gold> <gray>- グローバル設定の表示・変更</gray>"))
+            sender.sendMessage(Messages.parseRaw(" <gold>/chain config [カテゴリ|項目] [値]</gold> <gray>- グローバル設定の表示・変更</gray>"))
             sender.sendMessage(Messages.parseRaw(" <gold>/chain admin ...</gold> <gray>- 管理者用グループ操作コマンド</gray>"))
         }
     }
@@ -1128,7 +1191,7 @@ class ChainCommandExecutor(
         args: Array<out String>
     ): List<String> {
         if (args.size == 1) {
-            val base = mutableListOf("link", "accept", "deny", "leave", "info", "party", "help")
+            val base = mutableListOf("party", "help")
             if (sender.hasPermission("chainedtogether.admin")) {
                 base.add("config")
                 base.add("admin")
@@ -1137,28 +1200,39 @@ class ChainCommandExecutor(
         }
 
         when (args[0].lowercase()) {
-            "link", "connect", "join", "accept", "deny" -> {
-                if (args.size == 2) {
-                    return Bukkit.getOnlinePlayers()
-                        .map { it.name }
-                        .filter { it != sender.name && it.startsWith(args[1], ignoreCase = true) }
-                }
-            }
             "party", "p" -> {
+                val player = sender as? Player
+                val group = player?.let { groupManager.getGroupByPlayer(it.uniqueId) }
+                val isLeader = player != null && group != null && group.leaderUuid == player.uniqueId
+
                 if (args.size == 2) {
-                    return listOf("info", "set", "transfer", "kick", "disband", "help")
-                        .filter { it.startsWith(args[1], ignoreCase = true) }
+                    val subs = mutableListOf("invite", "link", "accept", "deny", "info", "help")
+                    if (group != null) {
+                        subs.add("leave")
+                    }
+                    if (isLeader) {
+                        subs.addAll(listOf("set", "transfer", "kick", "disband"))
+                    }
+                    return subs.filter { it.startsWith(args[1], ignoreCase = true) }
                 }
                 when (args[1].lowercase()) {
+                    "invite", "link", "connect", "join", "accept", "deny" -> {
+                        if (args.size == 3) {
+                            return Bukkit.getOnlinePlayers()
+                                .map { it.name }
+                                .filter { it != sender.name && it.startsWith(args[2], ignoreCase = true) }
+                        }
+                    }
                     "transfer", "kick" -> {
-                        if (args.size == 3 && sender is Player) {
-                            val group = groupManager.getGroupByPlayer(sender.uniqueId) ?: return emptyList()
+                        if (!isLeader || group == null || player == null) return emptyList()
+                        if (args.size == 3) {
                             return group.members.mapNotNull { uuid ->
-                                if (uuid == sender.uniqueId) null else Bukkit.getPlayer(uuid)?.name
+                                if (uuid == player.uniqueId) null else Bukkit.getPlayer(uuid)?.name
                             }.filter { it.startsWith(args[2], ignoreCase = true) }
                         }
                     }
                     "set" -> {
+                        if (!isLeader) return emptyList()
                         if (args.size == 3) {
                             return listOf("friendly-fire", "shared-death", "topology", "max-distance")
                                 .filter { it.startsWith(args[2], ignoreCase = true) }
@@ -1179,28 +1253,15 @@ class ChainCommandExecutor(
             "config" -> {
                 if (!sender.hasPermission("chainedtogether.admin")) return emptyList()
                 if (args.size == 2) {
-                    return listOf(
-                        "friendly-fire",
-                        "shared-death",
-                        "prevent-leave-while-falling",
-                        "max-distance",
-                        "pull-strength",
-                        "affect-creative",
-                        "reel-enabled",
-                        "reel-item",
-                        "default-topology",
-                        "respawn-wait-seconds"
-                    ).filter { it.startsWith(args[1], ignoreCase = true) }
+                    val candidates = mutableListOf("physics", "visual", "groups", "gameplay")
+                    for (entry in config.configEntries) {
+                        candidates.add(entry.fullKey)
+                    }
+                    return candidates.filter { it.startsWith(args[1], ignoreCase = true) }
                 }
                 if (args.size == 3) {
-                    val options = when (args[1].lowercase()) {
-                        "friendly-fire" -> listOf("off", "knockback", "on")
-                        "shared-death", "prevent-leave-while-falling", "affect-creative", "reel-enabled" -> listOf("true", "false")
-                        "default-topology" -> listOf("CHAIN", "RING", "HUB")
-                        "reel-item" -> listOf("STICK", "LEAD", "IRON_CHAIN")
-                        else -> emptyList()
-                    }
-                    return options.filter { it.startsWith(args[2], ignoreCase = true) }
+                    val entry = config.findConfigEntry(args[1]) ?: return emptyList()
+                    return entry.suggestions.filter { it.startsWith(args[2], ignoreCase = true) }
                 }
             }
             "admin" -> {

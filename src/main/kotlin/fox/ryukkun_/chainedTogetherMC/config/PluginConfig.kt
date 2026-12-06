@@ -171,83 +171,240 @@ class PluginConfig(
         return warnings
     }
 
+    data class ConfigEntry(
+        val category: String,
+        val fullKey: String,
+        val shortKey: String,
+        val description: String,
+        val rangeHint: String,
+        val suggestions: List<String>,
+        val getter: () -> String,
+        val updater: (String) -> Result<Unit>
+    )
+
+    val configEntries: List<ConfigEntry> by lazy { buildConfigEntries() }
+
+    fun findConfigEntry(key: String): ConfigEntry? {
+        val normalized = key.trim().lowercase()
+        return configEntries.firstOrNull {
+            it.fullKey.equals(normalized, ignoreCase = true) ||
+                it.shortKey.equals(normalized, ignoreCase = true)
+        }
+    }
+
     /**
      * /chain config <項目> <値> からグローバル設定を変更し、config.yml に即時保存する。
      */
-    fun updateConfigValue(key: String, rawValue: String): Result<String> {
-        when (key.lowercase()) {
-            "friendly-fire" -> {
-                val mode = FriendlyFireMode.fromStringOrNull(rawValue)
-                    ?: return Result.failure(IllegalArgumentException("無効な値です（off / knockback / on）"))
-                friendlyFireMode = mode
-                yaml.set("gameplay.friendly-fire", mode.configValue)
-            }
-            "shared-death" -> {
-                val v = parseBooleanStrict(rawValue)
-                    ?: return Result.failure(IllegalArgumentException("true または false を指定してください"))
-                sharedDeath = v
-                yaml.set("gameplay.shared-death", v)
-            }
-            "prevent-leave-while-falling" -> {
-                val v = parseBooleanStrict(rawValue)
-                    ?: return Result.failure(IllegalArgumentException("true または false を指定してください"))
-                preventLeaveWhileFalling = v
-                yaml.set("gameplay.prevent-leave-while-falling", v)
-            }
-            "max-distance" -> {
-                val v = rawValue.toDoubleOrNull()
-                if (v == null || v < 1.0 || v > 64.0) {
-                    return Result.failure(IllegalArgumentException("1.0 〜 64.0 の数値を指定してください"))
-                }
-                maxDistance = v
-                yaml.set("physics.max-distance", v)
-            }
-            "pull-strength" -> {
-                val v = rawValue.toDoubleOrNull()
-                if (v == null || v < 0.05 || v > 1.0) {
-                    return Result.failure(IllegalArgumentException("0.05 〜 1.0 の数値を指定してください"))
-                }
-                pullStrength = v
-                yaml.set("physics.pull-strength", v)
-            }
-            "affect-creative" -> {
-                val v = parseBooleanStrict(rawValue)
-                    ?: return Result.failure(IllegalArgumentException("true または false を指定してください"))
-                affectCreative = v
-                yaml.set("gameplay.affect-creative", v)
-            }
-            "reel-enabled" -> {
-                val v = parseBooleanStrict(rawValue)
-                    ?: return Result.failure(IllegalArgumentException("true または false を指定してください"))
-                reelEnabled = v
-                yaml.set("physics.reel-enabled", v)
-            }
-            "reel-item" -> {
-                val mat = Material.matchMaterial(rawValue)
-                if (mat == null || mat == Material.AIR || mat == Material.CAVE_AIR || mat == Material.VOID_AIR) {
-                    return Result.failure(IllegalArgumentException("有効なアイテム名を指定してください（例: STICK, LEAD）"))
-                }
-                reelItem = mat
-                yaml.set("physics.reel-item", mat.name)
-            }
-            "default-topology" -> {
-                val topo = ChainTopology.fromStringOrNull(rawValue)
-                    ?: return Result.failure(IllegalArgumentException("CHAIN / RING / HUB を指定してください"))
-                defaultTopology = topo
-                yaml.set("groups.default-topology", topo.name)
-            }
-            "respawn-wait-seconds" -> {
-                val v = rawValue.toIntOrNull()
-                if (v == null || v < 1 || v > 120) {
-                    return Result.failure(IllegalArgumentException("1 〜 120 の整数を指定してください"))
-                }
-                respawnWaitSeconds = v
-                yaml.set("gameplay.respawn-wait-seconds", v)
-            }
-            else -> return Result.failure(IllegalArgumentException("不明な設定項目 '$key' です"))
+    fun updateConfigValue(key: String, rawValue: String): Result<ConfigEntry> {
+        val entry = findConfigEntry(key)
+            ?: return Result.failure(IllegalArgumentException("不明な設定項目 '$key' です"))
+        val res = entry.updater(rawValue)
+        if (res.isFailure) {
+            return Result.failure(res.exceptionOrNull() ?: IllegalArgumentException("設定値の更新に失敗しました"))
         }
         yaml.save()
-        return Result.success(key.lowercase())
+        return Result.success(entry)
+    }
+
+    private fun buildConfigEntries(): List<ConfigEntry> = listOf(
+        // physics (16)
+        doubleEntry("physics", "max-distance", "鎖の最大長（ブロック単位）", 1.0, 64.0, listOf("6.0", "8.0", "12.0"), { maxDistance.toString() }) { maxDistance = it },
+        doubleEntry("physics", "pull-strength", "超過距離に対する引き戻し強度", 0.01, 2.0, listOf("0.12", "0.18", "0.30"), { pullStrength.toString() }) { pullStrength = it },
+        doubleEntry("physics", "damping", "相対速度の減衰係数", 0.0, 1.0, listOf("0.15", "0.25", "0.40"), { damping.toString() }) { damping = it },
+        doubleEntry("physics", "max-pull-velocity", "1tickあたりの最大引き戻し速度", 0.2, 3.8, listOf("0.65", "0.85", "1.2"), { maxPullVelocity.toString() }) { maxPullVelocity = it },
+        doubleEntry("physics", "ground-weight", "地面に立っているプレイヤーの踏ん張り重み", 0.01, 10.0, listOf("1.0", "1.5"), { groundWeight.toString() }) { groundWeight = it },
+        doubleEntry("physics", "climbing-weight", "ハシゴ・ツタ・足場を登っているプレイヤーの重み", 0.01, 10.0, listOf("1.0", "1.5", "2.0"), { climbingWeight.toString() }) { climbingWeight = it },
+        doubleEntry("physics", "air-weight", "空中にいるプレイヤーの重み（小さいほど引かれやすい）", 0.01, 10.0, listOf("0.2", "0.35", "0.5"), { airWeight.toString() }) { airWeight = it },
+        boolEntry("physics", "sneak-anchor-enabled", "スニーク中の踏ん張り強化を有効にするか", { sneakAnchorEnabled }) { sneakAnchorEnabled = it },
+        doubleEntry("physics", "sneak-weight-multiplier", "スニーク中の踏ん張り倍率", 1.0, 20.0, listOf("2.0", "2.5", "4.0"), { sneakWeightMultiplier.toString() }) { sneakWeightMultiplier = it },
+        boolEntry("physics", "reduce-fall-distance-while-hanging", "宙吊り・引き上げ中の落下ダメージ蓄積を緩和するか", { reduceFallDistanceWhileHanging }) { reduceFallDistanceWhileHanging = it },
+        boolEntry("physics", "pull-vehicles", "ボート・トロッコ等の乗り物ごと引っ張るか", { pullVehicles }) { pullVehicles = it },
+        boolEntry("physics", "reel-enabled", "スニーク＋アイテム右クリックによる引き上げ機能", { reelEnabled }) { reelEnabled = it },
+        ConfigEntry(
+            category = "physics",
+            fullKey = "physics.reel-item",
+            shortKey = "reel-item",
+            description = "引き上げに使用するアイテム（Material名）",
+            rangeHint = "例: STICK, LEAD",
+            suggestions = listOf("STICK", "LEAD", "IRON_CHAIN"),
+            getter = { reelItem.name },
+            updater = { raw ->
+                val mat = Material.matchMaterial(raw)
+                if (mat == null || mat == Material.AIR || mat == Material.CAVE_AIR || mat == Material.VOID_AIR) {
+                    Result.failure(IllegalArgumentException("有効なアイテム名を指定してください（例: STICK, LEAD）"))
+                } else {
+                    reelItem = mat
+                    yaml.set("physics.reel-item", mat.name)
+                    Result.success(Unit)
+                }
+            }
+        ),
+        intEntry("physics", "reel-duration-ticks", "1回の右クリックで引き上げが持続するTick数", 1, 40, listOf("10", "12", "20"), { reelDurationTicks }) { reelDurationTicks = it },
+        doubleEntry("physics", "reel-pull-speed", "引き上げ時の目標引き上げ速度（block/tick）", 0.1, 2.0, listOf("0.35", "0.5", "0.75"), { reelPullSpeed.toString() }) { reelPullSpeed = it },
+        doubleEntry("physics", "reel-min-look-dot", "視線判定の許容内積（小さいほど広い範囲を対象）", -1.0, 0.99, listOf("0.0", "0.25", "0.5"), { reelMinLookDot.toString() }) { reelMinLookDot = it },
+
+        // visual (10)
+        boolEntry("visual", "enabled", "鎖の3D視覚表現（BlockDisplay）を表示するか", { visualEnabled }) { visualEnabled = it },
+        ConfigEntry(
+            category = "visual",
+            fullKey = "visual.block-material",
+            shortKey = "block-material",
+            description = "鎖の見た目に使用するブロックマテリアル",
+            rangeHint = "ブロック系Material（例: IRON_CHAIN）",
+            suggestions = listOf("IRON_CHAIN", "CHAIN", "IRON_BARS", "LIGHTNING_ROD"),
+            getter = { blockMaterial.name },
+            updater = { raw ->
+                val mat = Material.matchMaterial(raw)
+                if (mat == null || !mat.isBlock) {
+                    Result.failure(IllegalArgumentException("有効なブロックMaterial名を指定してください（例: IRON_CHAIN）"))
+                } else {
+                    blockMaterial = mat
+                    yaml.set("visual.block-material", mat.name)
+                    Result.success(Unit)
+                }
+            }
+        ),
+        doubleEntry("visual", "thickness", "鎖ブロックの太さ（スケール X / Z）", 0.05, 1.5, listOf("0.25", "0.35", "0.5"), { visualThickness.toString() }) { visualThickness = it },
+        intEntry("visual", "max-segments-per-link", "1リンクあたりの最大セグメント数", 2, 64, listOf("8", "12", "16"), { maxSegmentsPerLink }) { maxSegmentsPerLink = it },
+        doubleEntry("visual", "max-sag", "鎖に余裕があるときの最大垂れ下がり量", 0.0, 10.0, listOf("0.5", "1.2", "2.0"), { maxSag.toString() }) { maxSag = it },
+        intEntry("visual", "interpolation-duration", "BlockDisplayの補間時間（tick）", 0, 10, listOf("1", "2"), { interpolationDuration }) { interpolationDuration = it },
+        intEntry("visual", "update-interval-ticks", "鎖の視覚更新間隔（tick: 大きいほど軽量）", 1, 20, listOf("1", "2"), { updateIntervalTicks }) { updateIntervalTicks = it },
+        boolEntry("visual", "tension-glow-enabled", "張力に応じて鎖の発光色を変化させるか", { tensionGlowEnabled }) { tensionGlowEnabled = it },
+        doubleEntry("visual", "tension-warning-ratio", "張力警告色（オレンジ）が始まる割合", 0.1, 1.0, listOf("0.7", "0.8", "0.9"), { tensionWarningRatio.toString() }) { tensionWarningRatio = it },
+        boolEntry("visual", "actionbar-enabled", "ActionBarに張力ゲージを表示するか", { actionbarEnabled }) { actionbarEnabled = it },
+
+        // groups (5)
+        ConfigEntry(
+            category = "groups",
+            fullKey = "groups.default-topology",
+            shortKey = "default-topology",
+            description = "新規グループのデフォルト連結形状",
+            rangeHint = "CHAIN / RING / HUB",
+            suggestions = listOf("CHAIN", "RING", "HUB"),
+            getter = { defaultTopology.name },
+            updater = { raw ->
+                val topo = ChainTopology.fromStringOrNull(raw)
+                    ?: return@ConfigEntry Result.failure(IllegalArgumentException("CHAIN / RING / HUB を指定してください"))
+                defaultTopology = topo
+                yaml.set("groups.default-topology", topo.name)
+                Result.success(Unit)
+            }
+        ),
+        intEntry("groups", "max-group-size", "1グループあたりの最大人数（0以下で無制限）", 0, 100, listOf("0", "4", "8", "16"), { maxGroupSize }) { maxGroupSize = it },
+        boolEntry("groups", "require-consent", "連結招待時に相手の承認（accept）を必須にするか", { requireConsent }) { requireConsent = it },
+        intEntry("groups", "request-timeout-seconds", "招待リクエストの有効期限（秒）", 5, 600, listOf("15", "30", "60"), { requestTimeoutSeconds }) { requestTimeoutSeconds = it },
+        boolEntry("groups", "allow-self-unlink", "一般プレイヤーが自分でグループを離脱できるか", { allowSelfUnlink }) { allowSelfUnlink = it },
+
+        // gameplay (6)
+        intEntry("gameplay", "respawn-wait-seconds", "死亡から復帰までの観戦待機時間（秒）", 1, 120, listOf("5", "10", "15"), { respawnWaitSeconds }) { respawnWaitSeconds = it },
+        intEntry("gameplay", "grace-period-seconds", "復帰・TP合流直後の物理計算猶予時間（秒）", 0, 30, listOf("2", "3", "5"), { gracePeriodSeconds }) { gracePeriodSeconds = it },
+        boolEntry("gameplay", "affect-creative", "クリエイティブモードも鎖物理の対象にするか", { affectCreative }) { affectCreative = it },
+        ConfigEntry(
+            category = "gameplay",
+            fullKey = "gameplay.friendly-fire",
+            shortKey = "friendly-fire",
+            description = "同一グループ内のPvP設定（無効 / ノックバックのみ / あり）",
+            rangeHint = "off / knockback / on",
+            suggestions = listOf("off", "knockback", "on"),
+            getter = { friendlyFireMode.configValue },
+            updater = { raw ->
+                val mode = FriendlyFireMode.fromStringOrNull(raw)
+                    ?: return@ConfigEntry Result.failure(IllegalArgumentException("off / knockback / on を指定してください"))
+                friendlyFireMode = mode
+                yaml.set("gameplay.friendly-fire", mode.configValue)
+                Result.success(Unit)
+            }
+        ),
+        boolEntry("gameplay", "shared-death", "連帯責任モード（誰か1人が死亡したら全員即死）", { sharedDeath }) { sharedDeath = it },
+        boolEntry("gameplay", "prevent-leave-while-falling", "落下中の離脱・キック・解散を禁止するか", { preventLeaveWhileFalling }) { preventLeaveWhileFalling = it }
+    )
+
+    private inline fun boolEntry(
+        category: String,
+        shortKey: String,
+        description: String,
+        crossinline getter: () -> Boolean,
+        crossinline setter: (Boolean) -> Unit
+    ): ConfigEntry {
+        val fullKey = "$category.$shortKey"
+        return ConfigEntry(
+            category = category,
+            fullKey = fullKey,
+            shortKey = shortKey,
+            description = description,
+            rangeHint = "true / false",
+            suggestions = listOf("true", "false"),
+            getter = { getter().toString() },
+            updater = { raw ->
+                val v = parseBooleanStrict(raw)
+                    ?: return@ConfigEntry Result.failure(IllegalArgumentException("true または false を指定してください"))
+                setter(v)
+                yaml.set(fullKey, v)
+                Result.success(Unit)
+            }
+        )
+    }
+
+    private inline fun doubleEntry(
+        category: String,
+        shortKey: String,
+        description: String,
+        min: Double,
+        max: Double,
+        suggestions: List<String>,
+        crossinline getter: () -> String,
+        crossinline setter: (Double) -> Unit
+    ): ConfigEntry {
+        val fullKey = "$category.$shortKey"
+        return ConfigEntry(
+            category = category,
+            fullKey = fullKey,
+            shortKey = shortKey,
+            description = description,
+            rangeHint = "$min 〜 $max",
+            suggestions = suggestions,
+            getter = { getter() },
+            updater = { raw ->
+                val v = raw.toDoubleOrNull()
+                if (v == null || !v.isFinite() || v < min || v > max) {
+                    return@ConfigEntry Result.failure(IllegalArgumentException("$min 〜 $max の数値を指定してください"))
+                }
+                setter(v)
+                yaml.set(fullKey, v)
+                Result.success(Unit)
+            }
+        )
+    }
+
+    private inline fun intEntry(
+        category: String,
+        shortKey: String,
+        description: String,
+        min: Int,
+        max: Int,
+        suggestions: List<String>,
+        crossinline getter: () -> Int,
+        crossinline setter: (Int) -> Unit
+    ): ConfigEntry {
+        val fullKey = "$category.$shortKey"
+        return ConfigEntry(
+            category = category,
+            fullKey = fullKey,
+            shortKey = shortKey,
+            description = description,
+            rangeHint = "$min 〜 $max の整数",
+            suggestions = suggestions,
+            getter = { getter().toString() },
+            updater = { raw ->
+                val v = raw.toIntOrNull()
+                if (v == null || v < min || v > max) {
+                    return@ConfigEntry Result.failure(IllegalArgumentException("$min 〜 $max の整数を指定してください"))
+                }
+                setter(v)
+                yaml.set(fullKey, v)
+                Result.success(Unit)
+            }
+        )
     }
 
     private fun parseBooleanStrict(raw: String): Boolean? = when (raw.trim().lowercase()) {

@@ -46,33 +46,28 @@ Minecraft（PaperMC 26.3）向けに、ゲーム **Chained Together** のよう�
 
 エイリアス: `/chain`, `/ct`, `/chainedtogether`
 
-### 一般プレイヤー向け（権限: `chainedtogether.use` / デフォルト: 全員）
-
-| コマンド | 説明 |
-| :--- | :--- |
-| `/chain link <player>` | 相手に鎖の連結リクエストを送信（承認時に相手側へ自動TP合流） |
-| `/chain accept [player]` | 届いた連結リクエストを承認して連結 |
-| `/chain deny [player]` | 届いた連結リクエストを拒否 |
-| `/chain leave` | 現在のグループから離脱して鎖を外す（※落下中はデフォルト禁止） |
-| `/chain info` | 現在のグループ情報（リーダー・形状・ルール・メンバー）を表示 |
-| `/chain help` | コマンド一覧を表示 |
-
-### パーティーリーダー向け（`/chain party` / `/chain p`）
+### 一般・パーティー向け（`/chain party` / `/chain p`）
 
 | コマンド | 対象 | 説明 |
 | :--- | :---: | :--- |
-| `/chain party info` | 全員 | 現在のパーティー情報を表示 |
+| `/chain party invite <player>` | 全員 | 相手を鎖パーティーに招待（`link` でも可、承認時に相手側へ自動TP合流） |
+| `/chain party accept [player]` | 全員 | 届いた招待を承認して連結 |
+| `/chain party deny [player]` | 全員 | 届いた招待を拒否 |
+| `/chain party leave` | 全員 | 現在のグループから離脱して鎖を外す（※落下中はデフォルト禁止） |
+| `/chain party info` | 全員 | 現在のグループ情報（リーダー・形状・ルール・メンバー）を表示 |
 | `/chain party set <項目> <値>` | リーダー | グループ個別設定を変更（`friendly-fire`, `shared-death`, `topology`, `max-distance`） |
 | `/chain party transfer <player>` | リーダー | リーダー権限を別メンバーへ譲渡（`HUB` モード時は中心も移動） |
 | `/chain party kick <player>` | リーダー | 指定メンバーをパーティーから外す（※落下中はデフォルト禁止） |
 | `/chain party disband` | リーダー | パーティーを解散して全員の鎖を解除（※誰かが落下中はデフォルト禁止） |
 
+※ リーダー向けコマンドはリーダー本人のみ、管理者向けコマンド（`config` / `admin`）は管理者のみ Tab 補完に表示されます。
+
 ### 管理者向け（権限: `chainedtogether.admin` / デフォルト: OP）
 
 | コマンド | 説明 |
 | :--- | :--- |
-| `/chain config` | 現在のグローバル設定一覧を表示 |
-| `/chain config <項目> <値>` | グローバル設定をゲーム内から変更し、`config.yml` へ即時保存 |
+| `/chain config` | グローバル設定のカテゴリ一覧を表示（クリックで詳細、ホバーで説明表示） |
+| `/chain config <カテゴリ\|項目> [値]` | `config.yml` 全37項目の閲覧・変更・即時保存 |
 | `/chain admin create <group> <p1> <p2> [p3...]` | 指定メンバーで強制的にグループを作成・合流 |
 | `/chain admin add <group> <player>` | 既存グループへメンバーを追加 |
 | `/chain admin remove <group> <player>` | グループからメンバーを強制除外 |
