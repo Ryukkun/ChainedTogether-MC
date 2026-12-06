@@ -251,7 +251,8 @@ class ChainPhysicsTask(
             isOnGround = onGround,
             isClimbing = if (isPlayerSelf) player.isClimbing else false,
             isSneaking = if (isPlayerSelf) player.isSneaking else false,
-            medium = detectMedium(player, targetEntity, onGround)
+            medium = detectMedium(player, targetEntity, onGround),
+            isSprinting = if (isPlayerSelf) player.isSprinting else false
         )
     }
 

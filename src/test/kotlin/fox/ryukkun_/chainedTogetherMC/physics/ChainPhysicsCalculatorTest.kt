@@ -259,22 +259,34 @@ class ChainPhysicsCalculatorTest {
     }
 
     @Test
-    fun `water lava and flying media do not receive downward air gravity compensation`() {
+    fun `water lava and flying media apply vanilla fluid or zero gravity`() {
         val anchorB = PlayerPhysicsState(Vec3(10.0, 64.0, 0.0), Vec3.ZERO, isOnGround = true, isClimbing = false, isSneaking = false)
 
-        for (medium in listOf(MovementMedium.WATER, MovementMedium.LAVA, MovementMedium.FLYING)) {
+        // 水中・溶岩（通常時）はバニラ準拠の -0.005/tick が適用されること
+        for (medium in listOf(MovementMedium.WATER, MovementMedium.LAVA)) {
             val stateA = PlayerPhysicsState(
                 position = Vec3(0.0, 64.0, 0.0),
                 velocity = Vec3.ZERO,
                 isOnGround = false,
                 isClimbing = false,
                 isSneaking = false,
-                medium = medium
+                medium = medium,
+                isSprinting = false
             )
             val step = ChainPhysicsCalculator.calculateStep(stateA, anchorB, defaultParams)
             val resolved = ChainPhysicsCalculator.resolvePlayerVelocity(stateA, listOfNotNull(step.pullVectorA), defaultParams)!!
             assertTrue(resolved.x > 0.05, "$medium should be pulled horizontally")
-            assertEquals(0.0, resolved.y, 1e-6, "$medium must not receive -0.05 downward gravity")
+            assertEquals(-0.005, resolved.y, 1e-6, "$medium should apply vanilla -0.005/tick sinking")
+        }
+
+        // スプリント泳ぎ中および飛行中は重力 0.0 であること
+        for (stateA in listOf(
+            PlayerPhysicsState(Vec3(0.0, 64.0, 0.0), Vec3.ZERO, false, false, false, MovementMedium.WATER, isSprinting = true),
+            PlayerPhysicsState(Vec3(0.0, 64.0, 0.0), Vec3.ZERO, false, false, false, MovementMedium.FLYING)
+        )) {
+            val step = ChainPhysicsCalculator.calculateStep(stateA, anchorB, defaultParams)
+            val resolved = ChainPhysicsCalculator.resolvePlayerVelocity(stateA, listOfNotNull(step.pullVectorA), defaultParams)!!
+            assertEquals(0.0, resolved.y, 1e-6, "${stateA.medium} (sprint=${stateA.isSprinting}) should have 0 gravity")
         }
     }
 }

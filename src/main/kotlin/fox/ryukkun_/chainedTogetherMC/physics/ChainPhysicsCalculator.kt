@@ -10,6 +10,7 @@ import kotlin.math.min
 object ChainPhysicsCalculator {
 
     private const val GRAVITY_PER_TICK = -0.05
+    private const val FLUID_GRAVITY_PER_TICK = -0.005 // バニラ getFluidFallingAdjustedMovement: -0.08 / 16.0
     private const val GROUND_PERP_HORIZONTAL_DAMPING = 0.65
     private const val AIR_PERP_HORIZONTAL_DAMPING = 0.90
     private const val AIR_PERP_VERTICAL_DAMPING = 0.98
@@ -168,8 +169,18 @@ object ChainPhysicsCalculator {
                     vPerp.z * GROUND_PERP_HORIZONTAL_DAMPING
                 )
             }
-            MovementMedium.WATER -> Vec3(vPerp.x * 0.80, vPerp.y * 0.80, vPerp.z * 0.80)
-            MovementMedium.LAVA -> Vec3(vPerp.x * 0.50, vPerp.y * 0.80, vPerp.z * 0.50)
+            MovementMedium.WATER -> computeFluidPerp(
+                vPerp = vPerp,
+                dir = dir,
+                horizDrag = if (state.isSprinting) 0.90 else 0.80,
+                applyGravity = !state.isSprinting
+            )
+            MovementMedium.LAVA -> computeFluidPerp(
+                vPerp = vPerp,
+                dir = dir,
+                horizDrag = 0.50,
+                applyGravity = !state.isSprinting
+            )
             MovementMedium.FLYING -> Vec3(vPerp.x * 0.91, vPerp.y * 0.91, vPerp.z * 0.91)
             MovementMedium.RIDDEN_LIVING -> {
                 if (state.isOnGround) {
@@ -187,6 +198,19 @@ object ChainPhysicsCalculator {
         }
 
         return (netPull + adjustedPerp).clampLength(PAPER_SAFE_MAX_SPEED)
+    }
+
+    private fun computeFluidPerp(vPerp: Vec3, dir: Vec3, horizDrag: Double, applyGravity: Boolean): Vec3 {
+        val damped = Vec3(vPerp.x * horizDrag, vPerp.y * 0.80, vPerp.z * horizDrag)
+        if (!applyGravity) return damped
+        // バニラ水中・溶岩の緩やかな沈降 (-0.005/tick) を鎖に直交する方向へ再現
+        val gDotDir = FLUID_GRAVITY_PER_TICK * dir.y
+        val gPerp = Vec3(
+            -gDotDir * dir.x,
+            FLUID_GRAVITY_PER_TICK - gDotDir * dir.y,
+            -gDotDir * dir.z
+        )
+        return damped + gPerp
     }
 
     private fun computeAirPerp(vPerp: Vec3, dir: Vec3): Vec3 {

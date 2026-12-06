@@ -67,7 +67,8 @@ data class PlayerPhysicsState(
         isClimbing -> MovementMedium.CLIMBING
         isOnGround -> MovementMedium.GROUND
         else -> MovementMedium.AIR
-    }
+    },
+    val isSprinting: Boolean = false
 ) {
     val isAnchoredSurface: Boolean
         get() = medium == MovementMedium.GROUND ||
