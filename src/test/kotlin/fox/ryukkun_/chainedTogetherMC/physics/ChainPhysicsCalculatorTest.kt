@@ -306,6 +306,12 @@ class ChainPhysicsCalculatorTest {
 
         // バニラ計算: (-1.0 - 0.08) * 0.98 = -1.0584
         assertEquals((-1.0 - 0.08) * 0.98, resolved.y, 1e-6)
+
+        // Attribute.GRAVITY 変更時 (例: 低重力 0.04) も追従すること
+        val lowGravA = fallingA.copy(effectiveGravity = 0.04)
+        val stepLow = ChainPhysicsCalculator.calculateStep(lowGravA, anchorB, defaultParams)
+        val resolvedLow = ChainPhysicsCalculator.resolvePlayerVelocity(lowGravA, listOfNotNull(stepLow.pullVectorA), defaultParams)!!
+        assertEquals((-1.0 - 0.04) * 0.98, resolvedLow.y, 1e-6)
     }
 
     @Test

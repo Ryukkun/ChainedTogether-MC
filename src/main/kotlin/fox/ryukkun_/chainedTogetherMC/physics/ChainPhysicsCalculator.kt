@@ -9,8 +9,6 @@ import kotlin.math.min
  */
 object ChainPhysicsCalculator {
 
-    private const val AIR_GRAVITY_PER_TICK = -0.08 // バニラ LivingEntity.travelInAir() 準拠
-    private const val FLUID_GRAVITY_PER_TICK = -0.005 // バニラ getFluidFallingAdjustedMovement: -0.08 / 16.0
     private const val GROUND_PERP_HORIZONTAL_DAMPING = 0.65
     private const val AIR_PERP_HORIZONTAL_DAMPING = 0.91 // バニラ LivingEntity.travelInAir() 準拠
     private const val AIR_PERP_VERTICAL_DAMPING = 0.98   // バニラ LivingEntity.travelInAir() 準拠
@@ -273,13 +271,15 @@ object ChainPhysicsCalculator {
                 vPerp = vPerp,
                 dir = dir,
                 horizDrag = if (state.isSprinting) 0.90 else 0.80,
-                applyGravity = !state.isSprinting
+                applyGravity = !state.isSprinting,
+                effectiveGravity = state.effectiveGravity
             )
             MovementMedium.LAVA -> computeFluidPerp(
                 vPerp = vPerp,
                 dir = dir,
                 horizDrag = 0.50,
-                applyGravity = !state.isSprinting
+                applyGravity = !state.isSprinting,
+                effectiveGravity = state.effectiveGravity
             )
             MovementMedium.FLYING -> Vec3(vPerp.x * 0.91, vPerp.y * 0.91, vPerp.z * 0.91)
             MovementMedium.RIDDEN_LIVING -> {
@@ -291,31 +291,39 @@ object ChainPhysicsCalculator {
                         vPerp.z * GROUND_PERP_HORIZONTAL_DAMPING
                     )
                 } else {
-                    computeAirPerp(vPerp, dir)
+                    computeAirPerp(vPerp, dir, state.effectiveGravity)
                 }
             }
-            MovementMedium.AIR, MovementMedium.BOAT, MovementMedium.MINECART -> computeAirPerp(vPerp, dir)
+            MovementMedium.AIR, MovementMedium.BOAT, MovementMedium.MINECART -> computeAirPerp(vPerp, dir, state.effectiveGravity)
         }
 
-    private fun computeFluidPerp(vPerp: Vec3, dir: Vec3, horizDrag: Double, applyGravity: Boolean): Vec3 {
+    private fun computeFluidPerp(
+        vPerp: Vec3,
+        dir: Vec3,
+        horizDrag: Double,
+        applyGravity: Boolean,
+        effectiveGravity: Double
+    ): Vec3 {
         val damped = Vec3(vPerp.x * horizDrag, vPerp.y * 0.80, vPerp.z * horizDrag)
         if (!applyGravity) return damped
-        // バニラ水中・溶岩の緩やかな沈降 (-0.005/tick) を鎖に直交する方向へ再現
-        val gDotDir = FLUID_GRAVITY_PER_TICK * dir.y
+        // バニラ水中・溶岩の緩やかな沈降 (-effectiveGravity / 16.0) を鎖に直交する方向へ再現
+        val fluidGravity = -(effectiveGravity / 16.0)
+        val gDotDir = fluidGravity * dir.y
         val gPerp = Vec3(
             -gDotDir * dir.x,
-            FLUID_GRAVITY_PER_TICK - gDotDir * dir.y,
+            fluidGravity - gDotDir * dir.y,
             -gDotDir * dir.z
         )
         return damped + gPerp
     }
 
-    private fun computeAirPerp(vPerp: Vec3, dir: Vec3): Vec3 {
-        // バニラ LivingEntity.travelInAir() と同じ順序（重力 -0.08 加算 → 水平 0.91 / 垂直 0.98 減衰）で接線成分を保つ
-        val gDotDir = AIR_GRAVITY_PER_TICK * dir.y
+    private fun computeAirPerp(vPerp: Vec3, dir: Vec3, effectiveGravity: Double): Vec3 {
+        // バニラ LivingEntity.travelInAir() と同じ順序（重力 -effectiveGravity 加算 → 水平 0.91 / 垂直 0.98 減衰）で接線成分を保つ
+        val airGravity = -effectiveGravity
+        val gDotDir = airGravity * dir.y
         val gPerp = Vec3(
             -gDotDir * dir.x,
-            AIR_GRAVITY_PER_TICK - gDotDir * dir.y,
+            airGravity - gDotDir * dir.y,
             -gDotDir * dir.z
         )
         val withGravity = vPerp + gPerp

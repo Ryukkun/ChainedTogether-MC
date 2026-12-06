@@ -9,13 +9,17 @@ import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.NamedTextColor
 import org.bukkit.Bukkit
 import org.bukkit.GameMode
+import org.bukkit.attribute.Attribute
 import org.bukkit.entity.Boat
 import org.bukkit.entity.Entity
+import org.bukkit.entity.LivingEntity
 import org.bukkit.entity.Minecart
 import org.bukkit.entity.Player
+import org.bukkit.potion.PotionEffectType
 import org.bukkit.util.Vector
 import java.util.LinkedHashMap
 import java.util.UUID
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -311,8 +315,18 @@ class ChainPhysicsTask(
             isSneaking = if (isPlayerSelf) player.isSneaking else false,
             medium = medium,
             isSprinting = if (isPlayerSelf) player.isSprinting else false,
-            ticksSinceGrounded = ticksSinceGrounded
+            ticksSinceGrounded = ticksSinceGrounded,
+            effectiveGravity = resolveEffectiveGravity(targetEntity, vel.y)
         )
+    }
+
+    private fun resolveEffectiveGravity(targetEntity: Entity, velY: Double): Double {
+        val living = targetEntity as? LivingEntity ?: return 0.08
+        val base = living.getAttribute(Attribute.GRAVITY)?.value ?: 0.08
+        if (velY <= 0.0 && living.hasPotionEffect(PotionEffectType.SLOW_FALLING)) {
+            return min(base, 0.01)
+        }
+        return base
     }
 
     private fun updatePlayerMaxTension(

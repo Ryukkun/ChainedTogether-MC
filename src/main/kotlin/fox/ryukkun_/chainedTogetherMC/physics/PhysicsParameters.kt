@@ -69,7 +69,8 @@ data class PlayerPhysicsState(
         else -> MovementMedium.AIR
     },
     val isSprinting: Boolean = false,
-    val ticksSinceGrounded: Int = 999
+    val ticksSinceGrounded: Int = 999,
+    val effectiveGravity: Double = 0.08
 ) {
     val isAnchoredSurface: Boolean
         get() = medium == MovementMedium.GROUND ||
