@@ -126,7 +126,7 @@ gameplay:
 # 単体テストの実行
 ./gradlew test
 
-# 実行用 Fat JAR のビルド（build/libs/ChainedTogether-MC-1.0.0-all.jar）
+# 実行用 Fat JAR のビルド（build/libs/ChainedTogether-MC-1.0.0.jar）
 ./gradlew shadowJar
 
 # Paper 26.3 テストサーバーの起動

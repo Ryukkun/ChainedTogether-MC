@@ -28,7 +28,12 @@ tasks {
         useJUnitPlatform()
     }
 
+    jar {
+        archiveClassifier.set("thin")
+    }
+
     shadowJar {
+        archiveClassifier.set("")
         relocate("dev.dejvokep.boostedyaml", "fox.ryukkun_.chainedTogetherMC.libs.boostedyaml")
     }
 
