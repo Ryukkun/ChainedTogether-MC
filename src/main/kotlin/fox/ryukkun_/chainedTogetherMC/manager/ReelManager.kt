@@ -103,6 +103,7 @@ class ReelManager(
     fun triggerReel(puller: Player): Player? {
         if (!config.reelEnabled) return null
         if (!puller.isSneaking || puller.gameMode == GameMode.SPECTATOR || puller.isDead) return null
+        if (puller.isInsideVehicle || puller.isSleeping) return null
         if (respawnManager.isWaitingForRespawn(puller.uniqueId)) return null
 
         @Suppress("DEPRECATION")
@@ -126,6 +127,7 @@ class ReelManager(
             if (group.isInGracePeriod(otherUuid, nowMillis)) continue
             val other = Bukkit.getPlayer(otherUuid) ?: continue
             if (other.world.uid != puller.world.uid) continue
+            if (other.isInsideVehicle || other.isSleeping) continue
 
             @Suppress("DEPRECATION")
             val otherAnchored = other.isOnGround || other.isClimbing
@@ -200,6 +202,8 @@ class ReelManager(
             if (puller == null || target == null ||
                 puller.isDead || target.isDead ||
                 puller.gameMode == GameMode.SPECTATOR || target.gameMode == GameMode.SPECTATOR ||
+                puller.isInsideVehicle || target.isInsideVehicle ||
+                puller.isSleeping || target.isSleeping ||
                 puller.world.uid != target.world.uid ||
                 !puller.isSneaking
             ) {

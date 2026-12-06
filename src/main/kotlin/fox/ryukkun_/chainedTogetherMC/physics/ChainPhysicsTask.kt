@@ -9,7 +9,9 @@ import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.NamedTextColor
 import org.bukkit.Bukkit
 import org.bukkit.GameMode
+import org.bukkit.entity.Boat
 import org.bukkit.entity.Entity
+import org.bukkit.entity.Minecart
 import org.bukkit.entity.Player
 import org.bukkit.util.Vector
 import java.util.LinkedHashMap
@@ -70,9 +72,11 @@ class ChainPhysicsTask(
         currentTrueVelocities.keys.retainAll(activeMemberUuids)
         lastActionBars.keys.retainAll(activeMemberUuids)
 
+        // キーを「速度適用対象エンティティUUID」に統一し、2人乗り乗り物への二重上書きを防止する
         val pendingPulls = HashMap<UUID, MutableList<Vec3>>()
         val capturedStates = HashMap<UUID, PlayerPhysicsState>()
-        val paramsByPlayer = HashMap<UUID, PhysicsParameters>()
+        val paramsByEntity = HashMap<UUID, PhysicsParameters>()
+        val targetEntities = HashMap<UUID, Entity>()
         val hangingPlayers = HashSet<UUID>()
 
         for (group in groups) {
@@ -89,10 +93,18 @@ class ChainPhysicsTask(
                 val playerB = onlinePlayers[link.second] ?: continue
                 if (playerA.world.uid != playerB.world.uid) continue
 
-                val stateA = capturedStates.getOrPut(playerA.uniqueId) { captureState(playerA) }
-                val stateB = capturedStates.getOrPut(playerB.uniqueId) { captureState(playerB) }
-                paramsByPlayer[playerA.uniqueId] = params
-                paramsByPlayer[playerB.uniqueId] = params
+                val entityA = resolveTargetEntity(playerA)
+                val entityB = resolveTargetEntity(playerB)
+                val entityIdA = entityA.uniqueId
+                val entityIdB = entityB.uniqueId
+
+                targetEntities[entityIdA] = entityA
+                targetEntities[entityIdB] = entityB
+
+                val stateA = capturedStates.getOrPut(entityIdA) { captureState(playerA, entityA) }
+                val stateB = capturedStates.getOrPut(entityIdB) { captureState(playerB, entityB) }
+                paramsByEntity[entityIdA] = params
+                paramsByEntity[entityIdB] = params
 
                 val step = ChainPhysicsCalculator.calculateStep(stateA, stateB, params)
                 activeLinkTensions[link] = step.tensionRatio
@@ -100,19 +112,24 @@ class ChainPhysicsTask(
                 updatePlayerMaxTension(playerMaxTension, playerA.uniqueId, step.distance, params.maxDistance)
                 updatePlayerMaxTension(playerMaxTension, playerB.uniqueId, step.distance, params.maxDistance)
 
-                // 復帰・TP直後の猶予時間中は視覚表示のみ行い、物理引っ張りはスキップする
-                if (group.isInGracePeriod(playerA.uniqueId, nowMillis) ||
+                // 同じ乗り物に同乗している場合、または猶予時間中は物理引っ張りをスキップする
+                if (entityIdA == entityIdB ||
+                    group.isInGracePeriod(playerA.uniqueId, nowMillis) ||
                     group.isInGracePeriod(playerB.uniqueId, nowMillis)
                 ) {
                     continue
                 }
 
                 if (step.isTaut) {
-                    step.pullVectorA?.let { pull ->
-                        pendingPulls.getOrPut(playerA.uniqueId) { ArrayList(2) }.add(pull)
+                    if (!playerA.isSleeping) {
+                        step.pullVectorA?.let { pull ->
+                            pendingPulls.getOrPut(entityIdA) { ArrayList(2) }.add(pull)
+                        }
                     }
-                    step.pullVectorB?.let { pull ->
-                        pendingPulls.getOrPut(playerB.uniqueId) { ArrayList(2) }.add(pull)
+                    if (!playerB.isSleeping) {
+                        step.pullVectorB?.let { pull ->
+                            pendingPulls.getOrPut(entityIdB) { ArrayList(2) }.add(pull)
+                        }
                     }
                     if (step.isAHanging) hangingPlayers.add(playerA.uniqueId)
                     if (step.isBHanging) hangingPlayers.add(playerB.uniqueId)
@@ -127,20 +144,27 @@ class ChainPhysicsTask(
             nowMillis = nowMillis
         ) ?: (emptyMap<UUID, List<Vec3>>() to emptySet())
 
-        for ((targetUuid, pulls) in reelPulls) {
-            pendingPulls.getOrPut(targetUuid) { ArrayList(2) }.addAll(pulls)
-            hangingPlayers.add(targetUuid)
+        for ((targetPlayerUuid, pulls) in reelPulls) {
+            val targetPlayer = onlinePlayers[targetPlayerUuid] ?: continue
+            val entity = resolveTargetEntity(targetPlayer)
+            targetEntities[entity.uniqueId] = entity
+            pendingPulls.getOrPut(entity.uniqueId) { ArrayList(2) }.addAll(pulls)
+            hangingPlayers.add(targetPlayerUuid)
         }
 
-        // 全リンクの合力をプレイヤーごとに1回だけ解決し、目標速度を適用
-        for ((uuid, pulls) in pendingPulls) {
-            val player = onlinePlayers[uuid] ?: continue
-            val state = capturedStates[uuid] ?: continue
-            val params = paramsByPlayer[uuid] ?: continue
+        // 全リンクの合力をエンティティごとに1回だけ解決し、目標速度を適用
+        for ((entityUuid, pulls) in pendingPulls) {
+            val targetEntity = targetEntities[entityUuid] ?: continue
+            val state = capturedStates[entityUuid] ?: continue
+            val params = paramsByEntity[entityUuid] ?: continue
             val resolvedVelocity = ChainPhysicsCalculator.resolvePlayerVelocity(state, pulls, params) ?: continue
-            applyTargetVelocity(player, resolvedVelocity)
+            val safe = resolvedVelocity.clampLength(3.5) // Paper の Velocity component 上限(4.0)に対する絶対安全マージン
+            targetEntity.velocity = Vector(safe.x, safe.y, safe.z)
+        }
 
-            if (config.reduceFallDistanceWhileHanging && uuid in hangingPlayers) {
+        if (config.reduceFallDistanceWhileHanging && hangingPlayers.isNotEmpty()) {
+            for (playerUuid in hangingPlayers) {
+                val player = onlinePlayers[playerUuid] ?: continue
                 // 鎖で宙吊りまたは引き上げ中の間は落下ダメージ蓄積と飛行キック判定を緩和
                 player.fallDistance = (player.fallDistance * 0.5f).coerceAtMost(2.5f)
             }
@@ -175,12 +199,27 @@ class ChainPhysicsTask(
             sneakWeightMultiplier = config.sneakWeightMultiplier
         )
 
-    private fun updateTrueVelocity(player: Player) {
-        val targetEntity: Entity = if (config.pullVehicles && player.isInsideVehicle) {
+    private fun resolveTargetEntity(player: Player): Entity =
+        if (config.pullVehicles && player.isInsideVehicle) {
             player.vehicle ?: player
         } else {
             player
         }
+
+    private fun detectMedium(player: Player, targetEntity: Entity, onGround: Boolean): MovementMedium = when {
+        targetEntity is Boat -> MovementMedium.BOAT
+        targetEntity is Minecart -> MovementMedium.MINECART
+        targetEntity != player -> MovementMedium.RIDDEN_LIVING
+        player.isFlying || player.isGliding -> MovementMedium.FLYING
+        player.isInLava -> MovementMedium.LAVA
+        player.isInWater -> MovementMedium.WATER
+        player.isClimbing -> MovementMedium.CLIMBING
+        onGround -> MovementMedium.GROUND
+        else -> MovementMedium.AIR
+    }
+
+    private fun updateTrueVelocity(player: Player) {
+        val targetEntity = resolveTargetEntity(player)
         val loc = targetEntity.location
         val worldUid = loc.world?.uid ?: return
         val currentPos = Vec3(loc.x, loc.y, loc.z)
@@ -199,34 +238,21 @@ class ChainPhysicsTask(
         currentTrueVelocities[player.uniqueId] = trueVel
     }
 
-    private fun captureState(player: Player): PlayerPhysicsState {
-        val targetEntity: Entity = if (config.pullVehicles && player.isInsideVehicle) {
-            player.vehicle ?: player
-        } else {
-            player
-        }
+    private fun captureState(player: Player, targetEntity: Entity): PlayerPhysicsState {
         val loc = targetEntity.location
         val serverVel = targetEntity.velocity
         val vel = currentTrueVelocities[player.uniqueId] ?: Vec3(serverVel.x, serverVel.y, serverVel.z)
         @Suppress("DEPRECATION")
         val onGround = targetEntity.isOnGround
+        val isPlayerSelf = targetEntity == player
         return PlayerPhysicsState(
             position = Vec3(loc.x, loc.y, loc.z),
             velocity = vel,
             isOnGround = onGround,
-            isClimbing = player.isClimbing,
-            isSneaking = player.isSneaking
+            isClimbing = if (isPlayerSelf) player.isClimbing else false,
+            isSneaking = if (isPlayerSelf) player.isSneaking else false,
+            medium = detectMedium(player, targetEntity, onGround)
         )
-    }
-
-    private fun applyTargetVelocity(player: Player, targetVelocity: Vec3) {
-        val targetEntity: Entity = if (config.pullVehicles && player.isInsideVehicle) {
-            player.vehicle ?: player
-        } else {
-            player
-        }
-        val safe = targetVelocity.clampLength(3.5) // Paper の Velocity component 上限(4.0)に対する絶対安全マージン
-        targetEntity.velocity = Vector(safe.x, safe.y, safe.z)
     }
 
     private fun updatePlayerMaxTension(

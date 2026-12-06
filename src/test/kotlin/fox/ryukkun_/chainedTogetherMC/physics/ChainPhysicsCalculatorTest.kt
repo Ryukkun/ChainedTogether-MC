@@ -234,4 +234,47 @@ class ChainPhysicsCalculatorTest {
         )!!
         assertEquals(singlePull.x, combinedPull.x, 1e-6, "Slack link must not dilute strong link's pull")
     }
+
+    @Test
+    fun `boat and minecart preserve Y velocity completely even when pulled diagonally`() {
+        val boatState = PlayerPhysicsState(
+            position = Vec3(0.0, 62.0, 0.0),
+            velocity = Vec3(0.0, 0.02, 0.0),
+            isOnGround = false,
+            isClimbing = false,
+            isSneaking = false,
+            medium = MovementMedium.BOAT
+        )
+        val highAnchor = PlayerPhysicsState(Vec3(10.0, 70.0, 0.0), Vec3.ZERO, isOnGround = true, isClimbing = false, isSneaking = false)
+        val stepBoat = ChainPhysicsCalculator.calculateStep(boatState, highAnchor, defaultParams)
+        val resolvedBoat = ChainPhysicsCalculator.resolvePlayerVelocity(boatState, listOfNotNull(stepBoat.pullVectorA), defaultParams)!!
+
+        assertTrue(resolvedBoat.x > 0.05, "Boat should be pulled horizontally")
+        assertEquals(0.02, resolvedBoat.y, 1e-6, "Boat Y velocity must remain completely untouched")
+
+        val cartState = boatState.copy(velocity = Vec3(0.0, -0.04, 0.0), medium = MovementMedium.MINECART)
+        val stepCart = ChainPhysicsCalculator.calculateStep(cartState, highAnchor, defaultParams)
+        val resolvedCart = ChainPhysicsCalculator.resolvePlayerVelocity(cartState, listOfNotNull(stepCart.pullVectorA), defaultParams)!!
+        assertEquals(-0.04, resolvedCart.y, 1e-6, "Minecart Y velocity must remain completely untouched")
+    }
+
+    @Test
+    fun `water lava and flying media do not receive downward air gravity compensation`() {
+        val anchorB = PlayerPhysicsState(Vec3(10.0, 64.0, 0.0), Vec3.ZERO, isOnGround = true, isClimbing = false, isSneaking = false)
+
+        for (medium in listOf(MovementMedium.WATER, MovementMedium.LAVA, MovementMedium.FLYING)) {
+            val stateA = PlayerPhysicsState(
+                position = Vec3(0.0, 64.0, 0.0),
+                velocity = Vec3.ZERO,
+                isOnGround = false,
+                isClimbing = false,
+                isSneaking = false,
+                medium = medium
+            )
+            val step = ChainPhysicsCalculator.calculateStep(stateA, anchorB, defaultParams)
+            val resolved = ChainPhysicsCalculator.resolvePlayerVelocity(stateA, listOfNotNull(step.pullVectorA), defaultParams)!!
+            assertTrue(resolved.x > 0.05, "$medium should be pulled horizontally")
+            assertEquals(0.0, resolved.y, 1e-6, "$medium must not receive -0.05 downward gravity")
+        }
+    }
 }

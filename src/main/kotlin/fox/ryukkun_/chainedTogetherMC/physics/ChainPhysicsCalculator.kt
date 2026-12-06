@@ -16,15 +16,23 @@ object ChainPhysicsCalculator {
     private const val PAPER_SAFE_MAX_SPEED = 3.5
 
     /**
-     * プレイヤーの接地・ハシゴ・スニーク状態から「踏ん張り重み」を計算する。
+     * プレイヤーの移動媒体・スニーク状態から「踏ん張り重み」を計算する。
      */
     fun computeWeight(state: PlayerPhysicsState, params: PhysicsParameters): Double {
-        var base = when {
-            state.isClimbing -> params.climbingWeight
-            state.isOnGround -> params.groundWeight
-            else -> params.airWeight
+        var base = when (state.medium) {
+            MovementMedium.CLIMBING -> params.climbingWeight
+            MovementMedium.GROUND -> params.groundWeight
+            MovementMedium.BOAT -> params.groundWeight
+            MovementMedium.MINECART -> params.groundWeight * 1.2
+            MovementMedium.WATER -> params.groundWeight * 0.7
+            MovementMedium.LAVA -> params.groundWeight * 0.8
+            MovementMedium.FLYING -> params.groundWeight
+            MovementMedium.RIDDEN_LIVING -> if (state.isOnGround) params.groundWeight else params.airWeight
+            MovementMedium.AIR -> params.airWeight
         }
-        if (params.sneakAnchorEnabled && state.isSneaking && state.isAnchoredSurface) {
+        if (params.sneakAnchorEnabled && state.isSneaking &&
+            (state.medium == MovementMedium.GROUND || state.medium == MovementMedium.CLIMBING)
+        ) {
             base *= params.sneakWeightMultiplier
         }
         return base.coerceAtLeast(0.01)
@@ -72,9 +80,9 @@ object ChainPhysicsCalculator {
         val desiredSpeedA = min(params.maxPullVelocity, basePullSpeed * shareA)
         val desiredSpeedB = min(params.maxPullVelocity, basePullSpeed * shareB)
 
-        val isAHanging = !stateA.isAnchoredSurface && stateB.isAnchoredSurface &&
+        val isAHanging = stateA.medium == MovementMedium.AIR && stateB.isAnchoredSurface &&
             (stateB.position.y - stateA.position.y) > 1.0
-        val isBHanging = !stateB.isAnchoredSurface && stateA.isAnchoredSurface &&
+        val isBHanging = stateB.medium == MovementMedium.AIR && stateA.isAnchoredSurface &&
             (stateA.position.y - stateB.position.y) > 1.0
 
         val pullA = computeLinkPullVector(stateA, dirAB, desiredSpeedA)
@@ -118,6 +126,26 @@ object ChainPhysicsCalculator {
         for (p in pullVectors) {
             netPull += p
         }
+
+        // ボート・トロッコは Y 軸に一切介入せず水平方向のみ引き戻す（水没・強制降車・脱線防止）
+        if (state.medium == MovementMedium.BOAT || state.medium == MovementMedium.MINECART) {
+            netPull = Vec3(netPull.x, 0.0, netPull.z).clampLength(params.maxPullVelocity)
+            val horizSpeed = netPull.length()
+            if (horizSpeed <= 1e-4) return null
+
+            val dir = netPull * (1.0 / horizSpeed)
+            val vParallel = state.velocity.dot(dir)
+            if (vParallel >= horizSpeed - 1e-4) return null
+
+            val vPerp = state.velocity - (dir * vParallel)
+            val horizDrag = if (state.medium == MovementMedium.BOAT) 0.90 else 0.85
+            return Vec3(
+                netPull.x + vPerp.x * horizDrag,
+                state.velocity.y,
+                netPull.z + vPerp.z * horizDrag
+            ).clampLength(PAPER_SAFE_MAX_SPEED)
+        }
+
         netPull = netPull.clampLength(params.maxPullVelocity)
 
         val pullSpeed = netPull.length()
@@ -131,30 +159,49 @@ object ChainPhysicsCalculator {
         }
 
         val vPerp = state.velocity - (dir * vParallel)
-        val adjustedPerp = if (state.isAnchoredSurface) {
-            // 地上・ハシゴ: 摩擦として水平接線成分を減衰させ、地面めり込み(-Y)を防ぐ
-            val perpY = if (state.isOnGround && vPerp.y < 0.0) 0.0 else vPerp.y
-            Vec3(
-                vPerp.x * GROUND_PERP_HORIZONTAL_DAMPING,
-                perpY,
-                vPerp.z * GROUND_PERP_HORIZONTAL_DAMPING
-            )
-        } else {
-            // 空中: 重力を合力方向の直交平面へ射影して緩やかな振り子復元力を得つつ、バニラ同等の水平減衰(0.90)でWキー暴走を防ぐ
-            val gDotDir = GRAVITY_PER_TICK * dir.y
-            val gPerp = Vec3(
-                -gDotDir * dir.x,
-                GRAVITY_PER_TICK - gDotDir * dir.y,
-                -gDotDir * dir.z
-            )
-            val withGravity = vPerp + gPerp
-            Vec3(
-                withGravity.x * AIR_PERP_HORIZONTAL_DAMPING,
-                withGravity.y * AIR_PERP_VERTICAL_DAMPING,
-                withGravity.z * AIR_PERP_HORIZONTAL_DAMPING
-            )
+        val adjustedPerp = when (state.medium) {
+            MovementMedium.GROUND, MovementMedium.CLIMBING -> {
+                val perpY = if (state.isOnGround && vPerp.y < 0.0) 0.0 else vPerp.y
+                Vec3(
+                    vPerp.x * GROUND_PERP_HORIZONTAL_DAMPING,
+                    perpY,
+                    vPerp.z * GROUND_PERP_HORIZONTAL_DAMPING
+                )
+            }
+            MovementMedium.WATER -> Vec3(vPerp.x * 0.80, vPerp.y * 0.80, vPerp.z * 0.80)
+            MovementMedium.LAVA -> Vec3(vPerp.x * 0.50, vPerp.y * 0.80, vPerp.z * 0.50)
+            MovementMedium.FLYING -> Vec3(vPerp.x * 0.91, vPerp.y * 0.91, vPerp.z * 0.91)
+            MovementMedium.RIDDEN_LIVING -> {
+                if (state.isOnGround) {
+                    val perpY = if (vPerp.y < 0.0) 0.0 else vPerp.y
+                    Vec3(
+                        vPerp.x * GROUND_PERP_HORIZONTAL_DAMPING,
+                        perpY,
+                        vPerp.z * GROUND_PERP_HORIZONTAL_DAMPING
+                    )
+                } else {
+                    computeAirPerp(vPerp, dir)
+                }
+            }
+            MovementMedium.AIR, MovementMedium.BOAT, MovementMedium.MINECART -> computeAirPerp(vPerp, dir)
         }
 
         return (netPull + adjustedPerp).clampLength(PAPER_SAFE_MAX_SPEED)
+    }
+
+    private fun computeAirPerp(vPerp: Vec3, dir: Vec3): Vec3 {
+        // 重力を合力方向の直交平面へ射影して緩やかな振り子復元力を得つつ、バニラ同等の水平減衰(0.90)でWキー暴走を防ぐ
+        val gDotDir = GRAVITY_PER_TICK * dir.y
+        val gPerp = Vec3(
+            -gDotDir * dir.x,
+            GRAVITY_PER_TICK - gDotDir * dir.y,
+            -gDotDir * dir.z
+        )
+        val withGravity = vPerp + gPerp
+        return Vec3(
+            withGravity.x * AIR_PERP_HORIZONTAL_DAMPING,
+            withGravity.y * AIR_PERP_VERTICAL_DAMPING,
+            withGravity.z * AIR_PERP_HORIZONTAL_DAMPING
+        )
     }
 }

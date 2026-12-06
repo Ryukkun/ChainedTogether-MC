@@ -40,6 +40,21 @@ data class Vec3(
 }
 
 /**
+ * プレイヤー（または乗車中の乗り物）の現在の移動媒体。
+ */
+enum class MovementMedium {
+    GROUND,
+    AIR,
+    CLIMBING,
+    WATER,
+    LAVA,
+    FLYING,
+    BOAT,
+    MINECART,
+    RIDDEN_LIVING
+}
+
+/**
  * 物理計算に入力する各プレイヤーの状態スナップショット。
  */
 data class PlayerPhysicsState(
@@ -47,9 +62,19 @@ data class PlayerPhysicsState(
     val velocity: Vec3,
     val isOnGround: Boolean,
     val isClimbing: Boolean,
-    val isSneaking: Boolean
+    val isSneaking: Boolean,
+    val medium: MovementMedium = when {
+        isClimbing -> MovementMedium.CLIMBING
+        isOnGround -> MovementMedium.GROUND
+        else -> MovementMedium.AIR
+    }
 ) {
-    val isAnchoredSurface: Boolean get() = isOnGround || isClimbing
+    val isAnchoredSurface: Boolean
+        get() = medium == MovementMedium.GROUND ||
+            medium == MovementMedium.CLIMBING ||
+            medium == MovementMedium.BOAT ||
+            medium == MovementMedium.MINECART ||
+            (medium == MovementMedium.RIDDEN_LIVING && isOnGround)
 }
 
 /**
