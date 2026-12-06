@@ -44,6 +44,9 @@ class RespawnManager(
     /** ワールド移動追従TPの無限ループを防止するためのガードセット */
     val worldTransferGuard: MutableSet<UUID> = HashSet()
 
+    /** 連帯責任死亡の連鎖発火を防止するガードセット */
+    private val sharedDeathGuard: MutableSet<UUID> = HashSet()
+
     fun isWaitingForRespawn(uuid: UUID): Boolean = waitingSessions.containsKey(uuid)
 
     fun shouldFreezeInDarkness(uuid: UUID): Boolean {
@@ -112,6 +115,36 @@ class RespawnManager(
 
         // もし他の死亡待機中メンバーがこのプレイヤーに憑依していた場合、別の生存メンバーへ切り替える
         reassignSpectatorsTargeting(uuid, group)
+
+        // 連帯責任モードが有効な場合、この死亡が引き金なら他の生存メンバーも道連れで即死させる
+        val isSharedDeathEnabled = group.sharedDeathOverride ?: config.sharedDeath
+        if (isSharedDeathEnabled && !sharedDeathGuard.remove(uuid)) {
+            val teammatesToKill = group.members.mapNotNull { memberUuid ->
+                if (memberUuid == uuid) return@mapNotNull null
+                val m = Bukkit.getPlayer(memberUuid) ?: return@mapNotNull null
+                if (m.isOnline && !m.isDead && !isWaitingForRespawn(memberUuid)) m else null
+            }
+            if (teammatesToKill.isNotEmpty()) {
+                for (member in group.members) {
+                    val p = Bukkit.getPlayer(member) ?: continue
+                    if (p.isOnline) {
+                        Messages.send(
+                            p,
+                            "<red><bold>[連帯責任]</bold> <player> の死亡によりグループ全員が倒れました！</red>",
+                            Messages.tag("player", player.name)
+                        )
+                    }
+                }
+                for (teammate in teammatesToKill) {
+                    sharedDeathGuard.add(teammate.uniqueId)
+                    try {
+                        teammate.health = 0.0
+                    } finally {
+                        sharedDeathGuard.remove(teammate.uniqueId)
+                    }
+                }
+            }
+        }
 
         // 2. 同一スタックフレームでの respawn() 呼び出しバグを避けるため、1 tick 後に死亡画面をスキップ
         Bukkit.getScheduler().runTask(plugin, Runnable {

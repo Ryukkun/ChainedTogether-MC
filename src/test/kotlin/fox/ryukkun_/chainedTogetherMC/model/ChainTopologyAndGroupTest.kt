@@ -111,4 +111,34 @@ class ChainTopologyAndGroupTest {
         manager.removePlayerFromCurrentGroup(u2, autoDisbandIfSingle = false)
         assertNull(manager.getGroupByName("alpha"))
     }
+
+    @Test
+    fun `ChainGroup auto-transfers leader on leave and centers HUB topology on leader`() {
+        val group = ChainGroup("Party", listOf(u1, u2, u3), ChainTopology.HUB)
+        assertEquals(u1, group.leaderUuid)
+
+        // リーダーを u2 へ移譲すると HUB の中心も u2 になること
+        assertTrue(group.transferLeader(u2))
+        assertEquals(u2, group.leaderUuid)
+        assertEquals(
+            listOf(LinkPair.of(u2, u1), LinkPair.of(u2, u3)),
+            group.computeActiveLinks { true }
+        )
+
+        // リーダー u2 が抜けると、残存メンバーの先頭(u1)へ自動移譲されること
+        assertTrue(group.removeMember(u2))
+        assertEquals(u1, group.leaderUuid)
+        assertEquals(listOf(LinkPair.of(u1, u3)), group.computeActiveLinks { true })
+    }
+
+    @Test
+    fun `FriendlyFireMode parses off knockback and on including boolean aliases`() {
+        assertEquals(FriendlyFireMode.OFF, FriendlyFireMode.fromStringOrNull("off"))
+        assertEquals(FriendlyFireMode.OFF, FriendlyFireMode.fromStringOrNull("false"))
+        assertEquals(FriendlyFireMode.KNOCKBACK_ONLY, FriendlyFireMode.fromStringOrNull("knockback"))
+        assertEquals(FriendlyFireMode.KNOCKBACK_ONLY, FriendlyFireMode.fromStringOrNull("kb"))
+        assertEquals(FriendlyFireMode.ON, FriendlyFireMode.fromStringOrNull("on"))
+        assertEquals(FriendlyFireMode.ON, FriendlyFireMode.fromStringOrNull("true"))
+        assertNull(FriendlyFireMode.fromStringOrNull("invalid"))
+    }
 }

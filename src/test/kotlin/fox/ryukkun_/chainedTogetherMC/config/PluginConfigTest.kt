@@ -38,5 +38,13 @@ class PluginConfigTest {
         // 再読み込み (/chain admin reload 相当) も問題なく成功すること
         val reloadWarnings = pluginConfig.loadOrReload()
         assertTrue(reloadWarnings.any { it.contains("physics.max-distance") })
+
+        // デフォルト値と /chain config 相当の保存・再読み込み検証
+        assertTrue(pluginConfig.preventLeaveWhileFalling)
+        assertTrue(pluginConfig.updateConfigValue("friendly-fire", "knockback").isSuccess)
+        assertTrue(pluginConfig.updateConfigValue("shared-death", "true").isSuccess)
+        pluginConfig.loadOrReload()
+        assertTrue(pluginConfig.friendlyFireMode == fox.ryukkun_.chainedTogetherMC.model.FriendlyFireMode.KNOCKBACK_ONLY)
+        assertTrue(pluginConfig.sharedDeath)
     }
 }

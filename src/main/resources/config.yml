@@ -80,5 +80,9 @@ gameplay:
   grace-period-seconds: 3
   # クリエイティブモードのプレイヤーも鎖物理の対象にするか
   affect-creative: true
-  # 同じグループのメンバー同士のPvP（フレンドリーファイア）を許可するか
-  friendly-fire: false
+  # 同じグループのメンバー同士のPvP設定: off (無効) / knockback (ノックバックのみ) / on (あり)
+  friendly-fire: off
+  # 連帯責任モード: 誰か1人が死亡したらグループ全員も即死するか
+  shared-death: false
+  # 落下中に /chain leave や /chain party kick/disband で鎖を外すのを禁止するか
+  prevent-leave-while-falling: true

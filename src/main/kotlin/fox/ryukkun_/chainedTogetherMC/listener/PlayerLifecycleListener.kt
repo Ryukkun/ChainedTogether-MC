@@ -116,8 +116,11 @@ class PlayerLifecycleListener(
         visualManager.removeVisualsForPlayer(uuid)
         requestManager.clearRequestsFor(uuid)
 
-        // 3. 所属グループから離脱
+        // 3. 所属グループから離脱（リーダーだった場合は自動引き継ぎ）
+        val oldGroup = groupManager.getGroupByPlayer(uuid)
+        val wasLeader = oldGroup?.leaderUuid == uuid
         val group = groupManager.removePlayerFromCurrentGroup(uuid, autoDisbandIfSingle = false) ?: return
+        val newLeaderName = if (wasLeader) group.leaderUuid?.let { Bukkit.getPlayer(it)?.name } else null
         for (memberUuid in group.members) {
             val member = Bukkit.getPlayer(memberUuid) ?: continue
             Messages.send(
@@ -125,6 +128,13 @@ class PlayerLifecycleListener(
                 "<yellow><player> がログアウトしたためグループから離脱しました。</yellow>",
                 Messages.tag("player", player.name)
             )
+            if (newLeaderName != null) {
+                Messages.send(
+                    member,
+                    "<aqua>パーティーリーダーが <leader> に引き継がれました。</aqua>",
+                    Messages.tag("leader", newLeaderName)
+                )
+            }
         }
     }
 

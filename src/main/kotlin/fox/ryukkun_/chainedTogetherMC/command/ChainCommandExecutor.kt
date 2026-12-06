@@ -7,8 +7,11 @@ import fox.ryukkun_.chainedTogetherMC.manager.RequestManager
 import fox.ryukkun_.chainedTogetherMC.manager.RespawnManager
 import fox.ryukkun_.chainedTogetherMC.model.ChainGroup
 import fox.ryukkun_.chainedTogetherMC.model.ChainTopology
+import fox.ryukkun_.chainedTogetherMC.model.FriendlyFireMode
 import fox.ryukkun_.chainedTogetherMC.visual.ChainVisualManager
 import org.bukkit.Bukkit
+import org.bukkit.GameMode
+import org.bukkit.Material
 import org.bukkit.command.Command
 import org.bukkit.command.CommandSender
 import org.bukkit.command.TabExecutor
@@ -43,6 +46,8 @@ class ChainCommandExecutor(
             "deny" -> handleDeny(sender, args)
             "leave", "unlink" -> handleLeave(sender)
             "info", "status" -> handleInfo(sender)
+            "party", "p" -> handleParty(sender, args)
+            "config" -> handleConfig(sender, args)
             "admin" -> handleAdmin(sender, args)
             "help" -> sendHelp(sender)
             else -> {
@@ -313,15 +318,32 @@ class ChainCommandExecutor(
             )
             return
         }
+        if (config.preventLeaveWhileFalling &&
+            !player.hasPermission("chainedtogether.admin") &&
+            isPlayerFallingDangerously(player)
+        ) {
+            Messages.sendError(
+                player,
+                "落下中はグループから離脱できません。",
+                "安全な足場に着地してから /chain leave を実行してください。"
+            )
+            return
+        }
 
+        val wasLeader = currentGroup.leaderUuid == player.uniqueId
         visualManager.removeVisualsForPlayer(player.uniqueId)
-        groupManager.removePlayerFromCurrentGroup(player.uniqueId, autoDisbandIfSingle = false)
+        val remainingGroup = groupManager.removePlayerFromCurrentGroup(player.uniqueId, autoDisbandIfSingle = false)
         Messages.send(
             player,
-            "<yellow>グループ '<group>' から離脱し、鎖を解除しました。</yellow>",
+            "<yellow>グループ '<group>' から離脱し、鎖を外しました。</yellow>",
             Messages.tag("group", currentGroup.name)
         )
 
+        val newLeaderName = if (wasLeader && remainingGroup != null) {
+            remainingGroup.leaderUuid?.let { Bukkit.getPlayer(it)?.name }
+        } else {
+            null
+        }
         for (memberUuid in currentGroup.members) {
             val member = Bukkit.getPlayer(memberUuid) ?: continue
             Messages.send(
@@ -329,6 +351,13 @@ class ChainCommandExecutor(
                 "<yellow><player> がグループから離脱しました。</yellow>",
                 Messages.tag("player", player.name)
             )
+            if (newLeaderName != null) {
+                Messages.send(
+                    member,
+                    "<aqua>パーティーリーダーが <leader> に引き継がれました。</aqua>",
+                    Messages.tag("leader", newLeaderName)
+                )
+            }
         }
     }
 
@@ -347,20 +376,37 @@ class ChainCommandExecutor(
         }
 
         val maxDist = group.maxDistanceOverride ?: config.maxDistance
+        val ffMode = group.friendlyFireOverride ?: config.friendlyFireMode
+        val sharedDeath = group.sharedDeathOverride ?: config.sharedDeath
+        val leaderName = group.leaderUuid?.let { Bukkit.getPlayer(it)?.name ?: it.toString().take(8) } ?: "なし"
         val memberNames = group.members.joinToString(", ") { uuid ->
             val p = Bukkit.getPlayer(uuid)
+            val prefix = if (uuid == group.leaderUuid) "★" else ""
             when {
-                p == null || !p.isOnline -> "オフライン"
-                respawnManager.isWaitingForRespawn(uuid) -> "${p.name}(復活待機中)"
-                else -> p.name
+                p == null || !p.isOnline -> "${prefix}オフライン"
+                respawnManager.isWaitingForRespawn(uuid) -> "${prefix}${p.name}(復活待機中)"
+                else -> "${prefix}${p.name}"
             }
         }
         Messages.send(
             player,
             "<gold>グループ情報:</gold> <white>${group.name}</white> " +
-                "<gray>[形状: <aqua>${group.topology}</aqua> / 最大距離: <aqua>${maxDist}m</aqua>]</gray>"
+                "<gray>[リーダー: <yellow>$leaderName</yellow> / 形状: <aqua>${group.topology}</aqua> / 最大距離: <aqua>${maxDist}m</aqua>]</gray>"
+        )
+        Messages.send(
+            player,
+            "<gray>ルール:</gray> <white>FF=${ffMode.displayName} / 連帯責任=${if (sharedDeath) "ON" else "OFF"}</white>"
         )
         Messages.send(player, "<gray>メンバー (${group.size()}人):</gray> <white>$memberNames</white>")
+    }
+
+    private fun isPlayerFallingDangerously(player: Player): Boolean {
+        if (!player.isOnline || player.isDead || respawnManager.isWaitingForRespawn(player.uniqueId)) return false
+        if (player.gameMode == GameMode.CREATIVE || player.gameMode == GameMode.SPECTATOR) return false
+        if (player.isFlying || player.isGliding || player.isClimbing || player.isInWater || player.isInLava) return false
+        @Suppress("DEPRECATION")
+        if (player.isOnGround) return false
+        return player.fallDistance > 1.0f || player.velocity.y < -0.15
     }
 
     /**
@@ -777,12 +823,277 @@ class ChainCommandExecutor(
                     Messages.sendSuccess(sender, "グループ '${group.name}' の引っ張り強度を $strength に設定しました。")
                 }
             }
+            "friendly-fire" -> {
+                if (value.equals("default", ignoreCase = true)) {
+                    group.friendlyFireOverride = null
+                    Messages.sendSuccess(sender, "グループ '${group.name}' のフレンドリーファイアをデフォルトに戻しました。")
+                } else {
+                    val mode = FriendlyFireMode.fromStringOrNull(value) ?: run {
+                        Messages.sendError(sender, "'$value' は無効な値です。", "有効な値: off, knockback, on, default")
+                        return
+                    }
+                    group.friendlyFireOverride = mode
+                    Messages.sendSuccess(sender, "グループ '${group.name}' のフレンドリーファイアを ${mode.displayName} に設定しました。")
+                }
+            }
+            "shared-death" -> {
+                if (value.equals("default", ignoreCase = true)) {
+                    group.sharedDeathOverride = null
+                    Messages.sendSuccess(sender, "グループ '${group.name}' の連帯責任モードをデフォルトに戻しました。")
+                } else {
+                    val enabled = when (value.lowercase()) {
+                        "true", "on" -> true
+                        "false", "off" -> false
+                        else -> {
+                            Messages.sendError(sender, "'$value' は無効な値です。", "true / false / default を指定してください。")
+                            return
+                        }
+                    }
+                    group.sharedDeathOverride = enabled
+                    Messages.sendSuccess(sender, "グループ '${group.name}' の連帯責任モードを ${if (enabled) "ON" else "OFF"} に設定しました。")
+                }
+            }
             else -> Messages.sendError(
                 sender,
                 "不明な設定項目 '$key' です。",
-                "変更可能な項目: topology, max-distance, pull-strength"
+                "変更可能な項目: topology, max-distance, pull-strength, friendly-fire, shared-death"
             )
         }
+    }
+
+    private fun handleParty(sender: CommandSender, args: Array<out String>) {
+        val player = sender as? Player ?: run {
+            Messages.sendError(sender, "このコマンドはゲーム内のプレイヤーのみ実行できます。")
+            return
+        }
+        val sub = args.getOrNull(1)?.lowercase() ?: "info"
+        if (sub == "info") {
+            handleInfo(player)
+            return
+        }
+        if (sub == "help") {
+            sendPartyHelp(player)
+            return
+        }
+
+        val group = groupManager.getGroupByPlayer(player.uniqueId) ?: run {
+            Messages.sendError(player, "現在どの鎖グループにも所属していません。")
+            return
+        }
+        if (group.leaderUuid != player.uniqueId) {
+            val leaderName = group.leaderUuid?.let { Bukkit.getPlayer(it)?.name } ?: "別のメンバー"
+            Messages.sendError(
+                player,
+                "この操作はパーティーリーダー（$leaderName）のみ実行できます。",
+                "/chain party info で現在のリーダーを確認できます。"
+            )
+            return
+        }
+
+        when (sub) {
+            "set" -> {
+                if (args.size < 4) {
+                    Messages.sendError(
+                        player,
+                        "引数が不足しています。",
+                        "使用方法: /chain party set <friendly-fire|shared-death|topology|max-distance> <値>"
+                    )
+                    return
+                }
+                val key = args[2].lowercase()
+                val value = args[3]
+                val changeDesc: String = when (key) {
+                    "friendly-fire" -> {
+                        if (value.equals("default", ignoreCase = true)) {
+                            group.friendlyFireOverride = null
+                            "フレンドリーファイアをデフォルト（${config.friendlyFireMode.displayName}）"
+                        } else {
+                            val mode = FriendlyFireMode.fromStringOrNull(value) ?: run {
+                                Messages.sendError(player, "'$value' は無効な値です。", "有効な値: off, knockback, on, default")
+                                return
+                            }
+                            group.friendlyFireOverride = mode
+                            "フレンドリーファイアを ${mode.displayName}"
+                        }
+                    }
+                    "shared-death" -> {
+                        if (value.equals("default", ignoreCase = true)) {
+                            group.sharedDeathOverride = null
+                            "連帯責任モードをデフォルト（${if (config.sharedDeath) "ON" else "OFF"}）"
+                        } else {
+                            val enabled = when (value.lowercase()) {
+                                "true", "on" -> true
+                                "false", "off" -> false
+                                else -> {
+                                    Messages.sendError(player, "'$value' は無効な値です。", "true / false / default を指定してください。")
+                                    return
+                                }
+                            }
+                            group.sharedDeathOverride = enabled
+                            "連帯責任モードを ${if (enabled) "ON" else "OFF"}"
+                        }
+                    }
+                    "topology" -> {
+                        val topo = ChainTopology.fromStringOrNull(value) ?: run {
+                            Messages.sendError(player, "'$value' は無効なトポロジーです。", "CHAIN / RING / HUB を指定してください。")
+                            return
+                        }
+                        group.topology = topo
+                        "鎖の形状を $topo"
+                    }
+                    "max-distance" -> {
+                        if (value.equals("default", ignoreCase = true)) {
+                            group.maxDistanceOverride = null
+                            "鎖の最大距離をデフォルト（${config.maxDistance}m）"
+                        } else {
+                            val dist = value.toDoubleOrNull()?.takeIf { it.isFinite() && it in 2.0..30.0 } ?: run {
+                                Messages.sendError(player, "'$value' は無効な距離です。", "2.0 〜 30.0 の数値または 'default' を指定してください。")
+                                return
+                            }
+                            group.maxDistanceOverride = dist
+                            "鎖の最大距離を ${dist}m"
+                        }
+                    }
+                    else -> {
+                        Messages.sendError(player, "不明な項目 '$key' です。", "変更可能: friendly-fire, shared-death, topology, max-distance")
+                        return
+                    }
+                }
+                for (memberUuid in group.members) {
+                    Bukkit.getPlayer(memberUuid)?.let { member ->
+                        Messages.send(
+                            member,
+                            "<aqua>[Party]</aqua> <white><leader></white> <gray>が設定を変更しました:</gray> <yellow>$changeDesc</yellow>",
+                            Messages.tag("leader", player.name)
+                        )
+                    }
+                }
+            }
+            "transfer" -> {
+                if (args.size < 3) {
+                    Messages.sendError(player, "移譲先のプレイヤー名を指定してください。", "使用方法: /chain party transfer <プレイヤー名>")
+                    return
+                }
+                val target = Bukkit.getPlayerExact(args[2]) ?: run {
+                    Messages.sendError(player, "プレイヤー '${args[2]}' は現在オンラインではありません。")
+                    return
+                }
+                if (target.uniqueId == player.uniqueId) {
+                    Messages.sendError(player, "すでにあなたがリーダーです。")
+                    return
+                }
+                if (!group.transferLeader(target.uniqueId)) {
+                    Messages.sendError(player, "${target.name} はこのパーティーのメンバーではありません。")
+                    return
+                }
+                for (memberUuid in group.members) {
+                    Bukkit.getPlayer(memberUuid)?.let { member ->
+                        Messages.send(
+                            member,
+                            "<aqua>[Party]</aqua> <yellow>リーダー権限が <new> に移譲されました。</yellow>",
+                            Messages.tag("new", target.name)
+                        )
+                    }
+                }
+            }
+            "kick" -> {
+                if (args.size < 3) {
+                    Messages.sendError(player, "キックするプレイヤー名を指定してください。", "使用方法: /chain party kick <プレイヤー名>")
+                    return
+                }
+                val target = Bukkit.getPlayerExact(args[2]) ?: run {
+                    Messages.sendError(player, "プレイヤー '${args[2]}' は現在オンラインではありません。")
+                    return
+                }
+                if (target.uniqueId == player.uniqueId) {
+                    Messages.sendError(player, "自分自身をキックすることはできません。", "抜ける場合は /chain leave を使用してください。")
+                    return
+                }
+                if (!group.contains(target.uniqueId)) {
+                    Messages.sendError(player, "${target.name} はこのパーティーのメンバーではありません。")
+                    return
+                }
+                if (config.preventLeaveWhileFalling &&
+                    !player.hasPermission("chainedtogether.admin") &&
+                    isPlayerFallingDangerously(target)
+                ) {
+                    Messages.sendError(player, "${target.name} は現在落下中のためキックできません。")
+                    return
+                }
+                visualManager.removeVisualsForPlayer(target.uniqueId)
+                groupManager.removePlayerFromCurrentGroup(target.uniqueId, autoDisbandIfSingle = false)
+                Messages.send(player, "<yellow>${target.name} をパーティーから外しました。</yellow>")
+                Messages.send(target, "<red>パーティーリーダーによりグループから外されました。</red>")
+                for (memberUuid in group.members) {
+                    if (memberUuid == player.uniqueId) continue
+                    Bukkit.getPlayer(memberUuid)?.let { member ->
+                        Messages.send(member, "<yellow>${target.name} がパーティーから外されました。</yellow>")
+                    }
+                }
+            }
+            "disband" -> {
+                if (config.preventLeaveWhileFalling && !player.hasPermission("chainedtogether.admin")) {
+                    val fallingMember = group.members.mapNotNull { Bukkit.getPlayer(it) }.firstOrNull { isPlayerFallingDangerously(it) }
+                    if (fallingMember != null) {
+                        Messages.sendError(player, "${fallingMember.name} が落下中のためパーティーを解散できません。")
+                        return
+                    }
+                }
+                val memberCopy = group.members
+                groupManager.deleteGroup(group.name)
+                for (memberUuid in memberCopy) {
+                    visualManager.removeVisualsForPlayer(memberUuid)
+                    Bukkit.getPlayer(memberUuid)?.let { member ->
+                        Messages.send(member, "<red>[Party] リーダーによりグループが解散され、鎖が解除されました。</red>")
+                    }
+                }
+            }
+            else -> sendPartyHelp(player)
+        }
+    }
+
+    private fun handleConfig(sender: CommandSender, args: Array<out String>) {
+        if (!sender.hasPermission("chainedtogether.admin")) {
+            Messages.sendError(sender, "グローバル設定を変更する権限がありません。", "権限ノード 'chainedtogether.admin' が必要です。")
+            return
+        }
+        if (args.size == 1) {
+            Messages.send(sender, "<gold>現在のグローバル設定 (/chain config <項目> <値>):</gold>")
+            sender.sendMessage(Messages.parseRaw(" <gray>-</gray> <aqua>friendly-fire</aqua>: <white>${config.friendlyFireMode.configValue}</white> <gray>(${config.friendlyFireMode.displayName})</gray>"))
+            sender.sendMessage(Messages.parseRaw(" <gray>-</gray> <aqua>shared-death</aqua>: <white>${config.sharedDeath}</white>"))
+            sender.sendMessage(Messages.parseRaw(" <gray>-</gray> <aqua>prevent-leave-while-falling</aqua>: <white>${config.preventLeaveWhileFalling}</white>"))
+            sender.sendMessage(Messages.parseRaw(" <gray>-</gray> <aqua>max-distance</aqua>: <white>${config.maxDistance}</white>"))
+            sender.sendMessage(Messages.parseRaw(" <gray>-</gray> <aqua>pull-strength</aqua>: <white>${config.pullStrength}</white>"))
+            sender.sendMessage(Messages.parseRaw(" <gray>-</gray> <aqua>affect-creative</aqua>: <white>${config.affectCreative}</white>"))
+            sender.sendMessage(Messages.parseRaw(" <gray>-</gray> <aqua>reel-enabled</aqua>: <white>${config.reelEnabled}</white>"))
+            sender.sendMessage(Messages.parseRaw(" <gray>-</gray> <aqua>reel-item</aqua>: <white>${config.reelItem.name}</white>"))
+            sender.sendMessage(Messages.parseRaw(" <gray>-</gray> <aqua>default-topology</aqua>: <white>${config.defaultTopology}</white>"))
+            sender.sendMessage(Messages.parseRaw(" <gray>-</gray> <aqua>respawn-wait-seconds</aqua>: <white>${config.respawnWaitSeconds}</white>"))
+            return
+        }
+        if (args.size < 3) {
+            Messages.sendError(sender, "値が指定されていません。", "使用方法: /chain config <項目> <値>")
+            return
+        }
+        val key = args[1]
+        val value = args[2]
+        config.updateConfigValue(key, value).fold(
+            onSuccess = {
+                Messages.sendSuccess(sender, "設定 '${key.lowercase()}' を '$value' に更新し、config.yml に保存しました。")
+            },
+            onFailure = { err ->
+                Messages.sendError(sender, "設定を更新できませんでした: ${err.message ?: "不明なエラー"}")
+            }
+        )
+    }
+
+    private fun sendPartyHelp(sender: CommandSender) {
+        Messages.send(sender, "<gold>パーティーコマンド (/chain party):</gold>")
+        sender.sendMessage(Messages.parseRaw(" <aqua>/chain party info</aqua> <gray>- リーダー・メンバー・設定を表示</gray>"))
+        sender.sendMessage(Messages.parseRaw(" <aqua>/chain party set <項目> <値></aqua> <gray>- (リーダー) グループ設定変更</gray>"))
+        sender.sendMessage(Messages.parseRaw(" <aqua>/chain party transfer <player></aqua> <gray>- (リーダー) リーダー譲渡</gray>"))
+        sender.sendMessage(Messages.parseRaw(" <aqua>/chain party kick <player></aqua> <gray>- (リーダー) メンバーを外す</gray>"))
+        sender.sendMessage(Messages.parseRaw(" <aqua>/chain party disband</aqua> <gray>- (リーダー) グループ解散</gray>"))
     }
 
     private fun sendHelp(sender: CommandSender) {
@@ -792,7 +1103,9 @@ class ChainCommandExecutor(
         sender.sendMessage(Messages.parseRaw(" <aqua>/chain deny [player]</aqua> <gray>- 連結リクエストを拒否する</gray>"))
         sender.sendMessage(Messages.parseRaw(" <aqua>/chain leave</aqua> <gray>- 現在のグループから離脱して鎖を外す</gray>"))
         sender.sendMessage(Messages.parseRaw(" <aqua>/chain info</aqua> <gray>- 現在のグループ情報を表示する</gray>"))
+        sender.sendMessage(Messages.parseRaw(" <aqua>/chain party ...</aqua> <gray>- パーティーリーダー操作（設定・譲渡・キック・解散）</gray>"))
         if (sender.hasPermission("chainedtogether.admin")) {
+            sender.sendMessage(Messages.parseRaw(" <gold>/chain config ...</gold> <gray>- グローバル設定の表示・変更</gray>"))
             sender.sendMessage(Messages.parseRaw(" <gold>/chain admin ...</gold> <gray>- 管理者用グループ操作コマンド</gray>"))
         }
     }
@@ -804,7 +1117,7 @@ class ChainCommandExecutor(
         sender.sendMessage(Messages.parseRaw(" <yellow>/chain admin remove <group> <player></yellow>"))
         sender.sendMessage(Messages.parseRaw(" <yellow>/chain admin delete <group></yellow>"))
         sender.sendMessage(Messages.parseRaw(" <yellow>/chain admin list</yellow>"))
-        sender.sendMessage(Messages.parseRaw(" <yellow>/chain admin set <group> <topology|max-distance|pull-strength> <value></yellow>"))
+        sender.sendMessage(Messages.parseRaw(" <yellow>/chain admin set <group> <topology|max-distance|pull-strength|friendly-fire|shared-death> <value></yellow>"))
         sender.sendMessage(Messages.parseRaw(" <yellow>/chain admin reload</yellow>"))
     }
 
@@ -815,8 +1128,9 @@ class ChainCommandExecutor(
         args: Array<out String>
     ): List<String> {
         if (args.size == 1) {
-            val base = mutableListOf("link", "accept", "deny", "leave", "info", "help")
+            val base = mutableListOf("link", "accept", "deny", "leave", "info", "party", "help")
             if (sender.hasPermission("chainedtogether.admin")) {
+                base.add("config")
                 base.add("admin")
             }
             return base.filter { it.startsWith(args[0], ignoreCase = true) }
@@ -828,6 +1142,65 @@ class ChainCommandExecutor(
                     return Bukkit.getOnlinePlayers()
                         .map { it.name }
                         .filter { it != sender.name && it.startsWith(args[1], ignoreCase = true) }
+                }
+            }
+            "party", "p" -> {
+                if (args.size == 2) {
+                    return listOf("info", "set", "transfer", "kick", "disband", "help")
+                        .filter { it.startsWith(args[1], ignoreCase = true) }
+                }
+                when (args[1].lowercase()) {
+                    "transfer", "kick" -> {
+                        if (args.size == 3 && sender is Player) {
+                            val group = groupManager.getGroupByPlayer(sender.uniqueId) ?: return emptyList()
+                            return group.members.mapNotNull { uuid ->
+                                if (uuid == sender.uniqueId) null else Bukkit.getPlayer(uuid)?.name
+                            }.filter { it.startsWith(args[2], ignoreCase = true) }
+                        }
+                    }
+                    "set" -> {
+                        if (args.size == 3) {
+                            return listOf("friendly-fire", "shared-death", "topology", "max-distance")
+                                .filter { it.startsWith(args[2], ignoreCase = true) }
+                        }
+                        if (args.size == 4) {
+                            val options = when (args[2].lowercase()) {
+                                "friendly-fire" -> listOf("off", "knockback", "on", "default")
+                                "shared-death" -> listOf("true", "false", "default")
+                                "topology" -> listOf("CHAIN", "RING", "HUB")
+                                "max-distance" -> listOf("8.0", "12.0", "default")
+                                else -> emptyList()
+                            }
+                            return options.filter { it.startsWith(args[3], ignoreCase = true) }
+                        }
+                    }
+                }
+            }
+            "config" -> {
+                if (!sender.hasPermission("chainedtogether.admin")) return emptyList()
+                if (args.size == 2) {
+                    return listOf(
+                        "friendly-fire",
+                        "shared-death",
+                        "prevent-leave-while-falling",
+                        "max-distance",
+                        "pull-strength",
+                        "affect-creative",
+                        "reel-enabled",
+                        "reel-item",
+                        "default-topology",
+                        "respawn-wait-seconds"
+                    ).filter { it.startsWith(args[1], ignoreCase = true) }
+                }
+                if (args.size == 3) {
+                    val options = when (args[1].lowercase()) {
+                        "friendly-fire" -> listOf("off", "knockback", "on")
+                        "shared-death", "prevent-leave-while-falling", "affect-creative", "reel-enabled" -> listOf("true", "false")
+                        "default-topology" -> listOf("CHAIN", "RING", "HUB")
+                        "reel-item" -> listOf("STICK", "LEAD", "IRON_CHAIN")
+                        else -> emptyList()
+                    }
+                    return options.filter { it.startsWith(args[2], ignoreCase = true) }
                 }
             }
             "admin" -> {
@@ -870,12 +1243,17 @@ class ChainCommandExecutor(
                                 .filter { it.startsWith(args[2], ignoreCase = true) }
                         }
                         if (args.size == 4) {
-                            return listOf("topology", "max-distance", "pull-strength")
+                            return listOf("topology", "max-distance", "pull-strength", "friendly-fire", "shared-death")
                                 .filter { it.startsWith(args[3], ignoreCase = true) }
                         }
-                        if (args.size == 5 && args[3].equals("topology", ignoreCase = true)) {
-                            return listOf("CHAIN", "RING", "HUB")
-                                .filter { it.startsWith(args[4], ignoreCase = true) }
+                        if (args.size == 5) {
+                            val options = when (args[3].lowercase()) {
+                                "topology" -> listOf("CHAIN", "RING", "HUB")
+                                "friendly-fire" -> listOf("off", "knockback", "on", "default")
+                                "shared-death" -> listOf("true", "false", "default")
+                                else -> emptyList()
+                            }
+                            return options.filter { it.startsWith(args[4], ignoreCase = true) }
                         }
                     }
                 }

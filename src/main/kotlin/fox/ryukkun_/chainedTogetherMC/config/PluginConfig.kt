@@ -7,6 +7,7 @@ import dev.dejvokep.boostedyaml.settings.general.GeneralSettings
 import dev.dejvokep.boostedyaml.settings.loader.LoaderSettings
 import dev.dejvokep.boostedyaml.settings.updater.UpdaterSettings
 import fox.ryukkun_.chainedTogetherMC.model.ChainTopology
+import fox.ryukkun_.chainedTogetherMC.model.FriendlyFireMode
 import org.bukkit.Material
 import java.io.File
 import java.io.InputStream
@@ -61,7 +62,9 @@ class PluginConfig(
     var respawnWaitSeconds: Int = 10; private set
     var gracePeriodSeconds: Int = 3; private set
     var affectCreative: Boolean = true; private set
-    var friendlyFire: Boolean = false; private set
+    var friendlyFireMode: FriendlyFireMode = FriendlyFireMode.OFF; private set
+    var sharedDeath: Boolean = false; private set
+    var preventLeaveWhileFalling: Boolean = true; private set
 
     /**
      * config.yml を読み込み、設定値の妥当性チェックに伴う警告メッセージ一覧を返す。
@@ -154,9 +157,103 @@ class PluginConfig(
         respawnWaitSeconds = yaml.getInt("gameplay.respawn-wait-seconds", 10).coerceIn(1, 120)
         gracePeriodSeconds = yaml.getInt("gameplay.grace-period-seconds", 3).coerceIn(0, 30)
         affectCreative = yaml.getBoolean("gameplay.affect-creative", true)
-        friendlyFire = yaml.getBoolean("gameplay.friendly-fire", false)
+
+        val rawFf = yaml.getString("gameplay.friendly-fire", "off")
+        val parsedFf = FriendlyFireMode.fromStringOrNull(rawFf)
+        if (parsedFf == null) {
+            warnings.add("gameplay.friendly-fire '$rawFf' が無効なため 'off' にフォールバックしました（有効値: off, knockback, on）。")
+        }
+        friendlyFireMode = parsedFf ?: FriendlyFireMode.OFF
+
+        sharedDeath = yaml.getBoolean("gameplay.shared-death", false)
+        preventLeaveWhileFalling = yaml.getBoolean("gameplay.prevent-leave-while-falling", true)
 
         return warnings
+    }
+
+    /**
+     * /chain config <項目> <値> からグローバル設定を変更し、config.yml に即時保存する。
+     */
+    fun updateConfigValue(key: String, rawValue: String): Result<String> {
+        when (key.lowercase()) {
+            "friendly-fire" -> {
+                val mode = FriendlyFireMode.fromStringOrNull(rawValue)
+                    ?: return Result.failure(IllegalArgumentException("無効な値です（off / knockback / on）"))
+                friendlyFireMode = mode
+                yaml.set("gameplay.friendly-fire", mode.configValue)
+            }
+            "shared-death" -> {
+                val v = parseBooleanStrict(rawValue)
+                    ?: return Result.failure(IllegalArgumentException("true または false を指定してください"))
+                sharedDeath = v
+                yaml.set("gameplay.shared-death", v)
+            }
+            "prevent-leave-while-falling" -> {
+                val v = parseBooleanStrict(rawValue)
+                    ?: return Result.failure(IllegalArgumentException("true または false を指定してください"))
+                preventLeaveWhileFalling = v
+                yaml.set("gameplay.prevent-leave-while-falling", v)
+            }
+            "max-distance" -> {
+                val v = rawValue.toDoubleOrNull()
+                if (v == null || v < 1.0 || v > 64.0) {
+                    return Result.failure(IllegalArgumentException("1.0 〜 64.0 の数値を指定してください"))
+                }
+                maxDistance = v
+                yaml.set("physics.max-distance", v)
+            }
+            "pull-strength" -> {
+                val v = rawValue.toDoubleOrNull()
+                if (v == null || v < 0.05 || v > 1.0) {
+                    return Result.failure(IllegalArgumentException("0.05 〜 1.0 の数値を指定してください"))
+                }
+                pullStrength = v
+                yaml.set("physics.pull-strength", v)
+            }
+            "affect-creative" -> {
+                val v = parseBooleanStrict(rawValue)
+                    ?: return Result.failure(IllegalArgumentException("true または false を指定してください"))
+                affectCreative = v
+                yaml.set("gameplay.affect-creative", v)
+            }
+            "reel-enabled" -> {
+                val v = parseBooleanStrict(rawValue)
+                    ?: return Result.failure(IllegalArgumentException("true または false を指定してください"))
+                reelEnabled = v
+                yaml.set("physics.reel-enabled", v)
+            }
+            "reel-item" -> {
+                val mat = Material.matchMaterial(rawValue)
+                if (mat == null || mat == Material.AIR || mat == Material.CAVE_AIR || mat == Material.VOID_AIR) {
+                    return Result.failure(IllegalArgumentException("有効なアイテム名を指定してください（例: STICK, LEAD）"))
+                }
+                reelItem = mat
+                yaml.set("physics.reel-item", mat.name)
+            }
+            "default-topology" -> {
+                val topo = ChainTopology.fromStringOrNull(rawValue)
+                    ?: return Result.failure(IllegalArgumentException("CHAIN / RING / HUB を指定してください"))
+                defaultTopology = topo
+                yaml.set("groups.default-topology", topo.name)
+            }
+            "respawn-wait-seconds" -> {
+                val v = rawValue.toIntOrNull()
+                if (v == null || v < 1 || v > 120) {
+                    return Result.failure(IllegalArgumentException("1 〜 120 の整数を指定してください"))
+                }
+                respawnWaitSeconds = v
+                yaml.set("gameplay.respawn-wait-seconds", v)
+            }
+            else -> return Result.failure(IllegalArgumentException("不明な設定項目 '$key' です"))
+        }
+        yaml.save()
+        return Result.success(key.lowercase())
+    }
+
+    private fun parseBooleanStrict(raw: String): Boolean? = when (raw.trim().lowercase()) {
+        "true", "on", "yes" -> true
+        "false", "off", "no" -> false
+        else -> null
     }
 
     private fun resolveChainMaterial(name: String): Material {
