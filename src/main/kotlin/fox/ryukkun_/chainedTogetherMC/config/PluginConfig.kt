@@ -33,8 +33,9 @@ class PluginConfig(
     var reduceFallDistanceWhileHanging: Boolean = true; private set
     var pullVehicles: Boolean = true; private set
     var reelEnabled: Boolean = true; private set
-    var reelDurationTicks: Int = 10; private set
-    var reelPullSpeed: Double = 0.45; private set
+    var reelItem: Material = Material.STICK; private set
+    var reelDurationTicks: Int = 12; private set
+    var reelPullSpeed: Double = 0.50; private set
     var reelMinLookDot: Double = 0.25; private set
 
     // Visual
@@ -105,8 +106,20 @@ class PluginConfig(
         reduceFallDistanceWhileHanging = yaml.getBoolean("physics.reduce-fall-distance-while-hanging", true)
         pullVehicles = yaml.getBoolean("physics.pull-vehicles", true)
         reelEnabled = yaml.getBoolean("physics.reel-enabled", true)
-        reelDurationTicks = yaml.getInt("physics.reel-duration-ticks", 10).coerceIn(1, 40)
-        reelPullSpeed = yaml.getDouble("physics.reel-pull-speed", 0.45).coerceIn(0.1, 2.0)
+        val rawReelItemName = yaml.getString("physics.reel-item", "STICK")
+        val resolvedReelItem = Material.matchMaterial(rawReelItemName)
+        if (resolvedReelItem == null ||
+            resolvedReelItem == Material.AIR ||
+            resolvedReelItem == Material.CAVE_AIR ||
+            resolvedReelItem == Material.VOID_AIR
+        ) {
+            warnings.add("physics.reel-item '$rawReelItemName' が無効なため 'STICK' にフォールバックしました。")
+            reelItem = Material.STICK
+        } else {
+            reelItem = resolvedReelItem
+        }
+        reelDurationTicks = yaml.getInt("physics.reel-duration-ticks", 12).coerceIn(1, 40)
+        reelPullSpeed = yaml.getDouble("physics.reel-pull-speed", 0.50).coerceIn(0.1, 2.0)
         reelMinLookDot = yaml.getDouble("physics.reel-min-look-dot", 0.25).coerceIn(-1.0, 0.99)
 
         visualEnabled = yaml.getBoolean("visual.enabled", true)

@@ -109,7 +109,7 @@ class ReelTargetSelectorTest {
         assertTrue(pull.x < 0.0 && pull.y > 0.0, "Pull vector should lift target up and toward puller")
 
         // 近すぎる (1.5m未満) 場合は null で完了
-        val closePull = ReelTargetSelector.computeReelPullVector(pullerFoot, Vec3(0.5, 70.5, 0.0), 0.45)
+        val closePull = ReelTargetSelector.computeReelPullVector(pullerFoot, Vec3(0.5, 71.0, 0.0), 0.45)
         assertNull(closePull)
     }
 }

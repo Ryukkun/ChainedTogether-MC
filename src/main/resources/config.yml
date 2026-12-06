@@ -25,12 +25,14 @@ physics:
   reduce-fall-distance-while-hanging: true
   # 乗り物（ボート・トロッコ等）に乗っているプレイヤーを乗り物ごと引っ張るか
   pull-vehicles: true
-  # 落ちた仲間をスニーク＋素手右クリックで引き寄せる機能
+  # 落ちた仲間をスニーク＋指定アイテム右クリックで引き寄せる機能
   reel-enabled: true
-  # 1回の右クリックで引き寄せが持続する時間（tick: 10 = 0.5秒）
-  reel-duration-ticks: 10
+  # 引き寄せに使用するアイテム（Material名）
+  reel-item: STICK
+  # 1回の右クリックで引き寄せが持続する時間（tick: 12 = 0.6秒）
+  reel-duration-ticks: 12
   # 引き寄せ時の目標引き上げ速度（block/tick）
-  reel-pull-speed: 0.45
+  reel-pull-speed: 0.50
   # 視線判定の許容内積（0.25 ≒ 正面から約75度以内）
   reel-min-look-dot: 0.25
 

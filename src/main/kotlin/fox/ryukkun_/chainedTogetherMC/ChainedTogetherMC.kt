@@ -84,7 +84,7 @@ class ChainedTogetherMC : JavaPlugin() {
         )
         pm.registerEvents(CombatListener(pluginConfig, groupManager, respawnManager), this)
         pm.registerEvents(EntityCleanupListener(visualManager), this)
-        pm.registerEvents(ReelInteractListener(reelManager), this)
+        pm.registerEvents(ReelInteractListener(pluginConfig, reelManager), this)
 
         // コマンド登録
         val commandExecutor = ChainCommandExecutor(

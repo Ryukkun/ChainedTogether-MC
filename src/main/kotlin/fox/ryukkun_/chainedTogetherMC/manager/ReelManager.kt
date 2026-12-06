@@ -27,7 +27,8 @@ object ReelTargetSelector {
 
     const val MIN_REEL_DISTANCE = 1.5
     const val MIN_HEIGHT_DIFF_FOR_ANCHORED = 0.5
-    const val CLIFF_CLEARANCE_Y_OFFSET = 0.6
+    const val CLIFF_CLEARANCE_Y_OFFSET = 1.2
+    const val LEVEL_CLEARANCE_Y_OFFSET = 0.6
 
     fun selectBestTarget(
         pullerEyePos: Vec3,
@@ -67,9 +68,14 @@ object ReelTargetSelector {
         targetBodyPos: Vec3,
         pullSpeed: Double
     ): Vec3? {
+        val yOffset = if (targetBodyPos.y < pullerFootPos.y) {
+            CLIFF_CLEARANCE_Y_OFFSET
+        } else {
+            LEVEL_CLEARANCE_Y_OFFSET
+        }
         val destination = Vec3(
             pullerFootPos.x,
-            pullerFootPos.y + CLIFF_CLEARANCE_Y_OFFSET,
+            pullerFootPos.y + yOffset,
             pullerFootPos.z
         )
         val diff = destination - targetBodyPos
